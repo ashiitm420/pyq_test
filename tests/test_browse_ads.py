@@ -1,5 +1,7 @@
 import pytest
 
+from test_study_pages import seed
+
 from backend.browse_ads import OPTIONS_HASH, SCRIPT
 
 PUBLIC = 'https://www.mauryahub.in'
@@ -20,6 +22,9 @@ def test_browse_shells_embed_one_exact_banner_tag(app, client, path):
     app.config.update(ADSTERRA_BROWSE_ENABLED=True, ADMIN_SUBDOMAIN_ENABLED=True, ADMIN_REDIRECT_ENABLED=True)
     app.config['CUSTOM_EXAM_BETA_ENABLED'] = True
     app.extensions['image_origin'] = 'https://test.r2.cloudflarestorage.com'
+    if path == '/paper/1':
+        _, paper, _, _ = seed()
+        path = f'/paper/{paper.id}'
     response = client.get(path, base_url=PUBLIC)
     assert response.status_code == 200
     assert response.data.count(b'name="mauryahub-browse-ads" content="active"') == 1

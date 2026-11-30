@@ -191,7 +191,7 @@ def create_app(config=None):
     app.register_blueprint(quality)
     from .study_pages import study
     app.register_blueprint(study)
-    from .site_pages import site,metadata
+    from .site_pages import site, metadata, paper_summary
     app.register_blueprint(site)
     from .about_api import about
     app.register_blueprint(about)
@@ -230,9 +230,27 @@ def create_app(config=None):
         if path and not re.fullmatch(r'(?:custom-exam|about|feedback|bookmarks|progress|history|dashboard|mistakes|login|admin(?:/login)?|(?:course|paper|attempt|result)/[0-9]+|exam/[^/]+)',path):
             abort(404)
         if not (dist/'index.html').exists(): return jsonify(message='Build frontend with npm run build'),503
-        html=(dist/'index.html').read_text()
+        from flask import render_template
         from markupsafe import escape
-        meta=metadata();tags='<link rel="canonical" href="'+str(escape(meta['canonical_url']))+'">'
+        html=(dist/'index.html').read_text()
+        canonical_path = None
+        title = fallback = None
+        if path.startswith('paper/'):
+            raw_id = path.split('/')[1].lstrip('0')
+            if not raw_id or len(raw_id) > 10 or int(raw_id) > 2_147_483_647:
+                abort(404)
+            paper_id = int(raw_id)
+            paper = paper_summary(paper_id)
+            if not paper:
+                abort(404)
+            if paper['study_id']:
+                canonical_path = f"/study/papers/{paper['study_id']}"
+            title = ' · '.join(filter(None, (paper['course'], paper['exam'], paper['term'], paper['session'])))
+            fallback = render_template('public_shell_summary.html', title=title, paper=paper, study_path=canonical_path)
+        if fallback:
+            html = html.replace('<div id="app"></div>', f'<div id="app">{fallback}</div>', 1)
+            html = re.sub(r'<title>.*?</title>', lambda _: f'<title>{escape(title)} | MauryaHub PYQ</title>', html, count=1)
+        meta=metadata(canonical_path);tags='<link rel="canonical" href="'+str(escape(meta['canonical_url']))+'">'
         ads_enabled=(app.config['ADSTERRA_BROWSE_ENABLED'] and app.config['ADMIN_SUBDOMAIN_ENABLED']
                      and app.config['ADMIN_REDIRECT_ENABLED'] and request.host.lower()=='www.mauryahub.in')
         ads_allowed=ads_enabled and browse_ads.BROWSE_ROUTE.fullmatch(path) is not None
@@ -245,7 +263,8 @@ def create_app(config=None):
             if meta[key]:tags+='<meta name="'+name+'" content="'+str(escape(meta[key]))+'">'
         response=app.response_class(html.replace('</head>',tags+'</head>',1),mimetype='text/html');response.headers['Cache-Control']='no-cache'
         response.browse_ads_allowed=ads_allowed
-        if path.startswith(('admin','custom-exam','attempt/','result/','login','progress','bookmarks','history','dashboard','mistakes')):response.headers['X-Robots-Tag']='noindex, nofollow'
+        if path.startswith(('admin','custom-exam','attempt/','result/','login','progress','bookmarks','history','dashboard','mistakes')):
+            response.headers['X-Robots-Tag'] = 'noindex, nofollow'
         return response
     from .cli import register_cli
     register_cli(app)

@@ -1,0 +1,13 @@
+<main>
+  <h1>{{ title }}</h1>
+  <p>{{ paper.name }}</p>
+  {% if paper.practice_available %}
+    <p>Questions are available for a timed exam or self-paced practice.</p>
+  {% else %}
+    <p>This paper is listed in the course catalog. The questions have yet to be imported for online practice.</p>
+  {% endif %}
+  {% if study_path %}
+    <p><a href="{{ study_path }}">Read the questions and available solutions in the study library</a></p>
+  {% endif %}
+  <p><a href="/study">Browse the study library</a></p>
+</main>

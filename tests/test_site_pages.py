@@ -14,12 +14,12 @@ def test_policy_contact_and_real_not_found(app,client):
 def test_crawl_and_verification_configuration(app,client):
     c,p,q,s=seed()
     app.config.update(PUBLIC_SITE_URL='https://mauryahub.in',GOOGLE_SITE_VERIFICATION='token"escaped',ADSENSE_PUBLISHER_ID='pub-1234567890123456')
-    r=client.get('/robots.txt');assert r.mimetype=='text/plain' and 'Sitemap: https://mauryahub.in/sitemap.xml' in r.text
+    r=client.get('/robots.txt');assert r.mimetype=='text/plain' and 'Sitemap: https://www.mauryahub.in/sitemap.xml' in r.text
     r=client.get('/sitemap.xml');assert r.mimetype=='application/xml';fromstring(r.data)
     assert f'/study/papers/{p.id}' in r.text and f'/study/courses/{c.id}' in r.text
     assert '/attempt/' not in r.text
     page=client.get('/study?q=maths').text
-    assert 'href="https://mauryahub.in/study"' in page
+    assert 'href="https://www.mauryahub.in/study"' in page
     assert 'token&#34;escaped' in page and 'ca-pub-1234567890123456' in page
     r=client.get('/ads.txt');assert r.mimetype=='text/plain' and r.text=='google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0\n'
     p.status='ARCHIVED';db.session.commit();assert f'/study/papers/{p.id}' not in client.get('/sitemap.xml').text
@@ -28,7 +28,7 @@ def test_crawl_and_verification_configuration(app,client):
 
 def test_spa_canonical_and_private_routes(app,client):
     app.config.update(GOOGLE_SITE_VERIFICATION='verify-token',ADSENSE_PUBLISHER_ID='')
-    r=client.get('/');assert 'rel="canonical" href="https://mauryahub.in/"' in r.text and 'verify-token' in r.text
+    r=client.get('/');assert 'rel="canonical" href="https://www.mauryahub.in/"' in r.text and 'verify-token' in r.text
     assert client.get('/admin/login').headers['X-Robots-Tag']=='noindex, nofollow'
 
 def test_result_blob_preview_allowed_only_as_image(client):
@@ -54,3 +54,21 @@ def test_home_rendering_resources_are_not_blocked(client):
         assert not allowed(path),path
     assert client.get('/api/session').headers['X-Robots-Tag']=='noindex'
     assert client.get('/api/session').headers['Cache-Control']=='no-store'
+
+def test_paper_shell_uses_study_canonical_and_missing_papers_return_404(client):
+    _, paper, question, _ = seed()
+    paper_id = paper.id
+    response = client.get(f'/paper/{paper_id}')
+    assert response.status_code == 200
+    assert '<div id="app"><main>' in response.text and '<h1>Test maths · Quiz 1 · May 2026</h1>' in response.text
+    assert f'rel="canonical" href="https://www.mauryahub.in/study/papers/{paper_id}"' in response.text
+    assert f'href="/study/papers/{paper_id}"' in response.text
+    assert client.get('/paper/987654321').status_code == 404
+    question.status = 'HIDDEN'
+    db.session.commit()
+    response = client.get(f'/paper/{paper_id}')
+    assert response.status_code == 200
+    assert f'rel="canonical" href="https://www.mauryahub.in/paper/{paper_id}"' in response.text
+    paper.status = 'ARCHIVED'
+    db.session.commit()
+    assert client.get(f'/paper/{paper_id}').status_code == 404

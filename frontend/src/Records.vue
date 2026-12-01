@@ -11,12 +11,17 @@ import {displayExamTitle} from './displayTitle';
 // Loaded only on the result page; the image itself is drawn only on click.
 const ShareResult=defineAsyncComponent(()=>import('./ShareResult.vue'));
 import BookmarksPage from './BookmarksPage.vue';
+import FeedbackSort from './FeedbackSort.vue';
 import {ref,computed,onMounted,nextTick,defineAsyncComponent} from 'vue';import {api,session,go} from './api';import {answerText,clock} from './utils';import MathText from './MathText.vue';import QuestionContent from './QuestionContent.vue';import AnswerValue from './AnswerValue.vue';
 const props=defineProps({route:String});const items=ref([]),total=ref(0),page=ref(1),error=ref(''),dashboard=ref(null),attempt=ref(null),showReview=ref(false),review=ref([]),reviewTotal=ref(0),reviewPage=ref(1);
 const reviewLoading=ref(false),currentReview=ref(null),reviewCache=new Map(),allReview=ref([]),reviewFilter=ref('ALL'),viewMode=ref('all');let reviewVersion=0;
-const fbLiked=ref([]),fbLikeBusy=ref([]);
+const fbLiked=ref([]),fbLikeBusy=ref(false);
 const fbItems=ref([]),fbTotal=ref(0),fbAvg=ref(0),fbCounts=ref({'5':0,'4':0,'3':0,'2':0,'1':0}),fbName=ref(''),fbStars=ref(5),fbText=ref(''),fbBusy=ref(false),fbMsg=ref(''),fbErr=ref('');
-const rankedFeedback=computed(()=>[...fbItems.value].sort((a,b)=>(b.likes||0)-(a.likes||0)||b.id-a.id));
+const fbSort=ref('latest'),fbLoading=ref(false),fbListError=ref('');
+const sortedFeedback=computed(()=>fbSort.value==='liked'
+ ? [...fbItems.value].sort((a,b)=>b.likes-a.likes||b.id-a.id)
+ : fbItems.value);
+const feedbackUrl=(sort)=>'/feedback?'+new URLSearchParams({sort,viewer:'1'});
 function resultState(p){return p.state?.startsWith('ANSWERED')?(p.outcome||'UNGRADED'):'SKIPPED'}
 const result=props.route.startsWith('/result/'),collection=props.route==='/bookmarks',feedbackPage=props.route==='/feedback';
 const localInsights=ref(null);
@@ -60,31 +65,44 @@ function optionBadge(q,ans,optKey){
  return '';
 }
 async function likeFeedback(item){
- if(fbLikeBusy.value.includes(item.id))return;
- fbLikeBusy.value.push(item.id);fbErr.value='';
- try{const d=await api('/feedback/'+item.id+'/like',{method:fbLiked.value.includes(item.id)?'DELETE':'PUT'});item.likes=d.likes;fbLiked.value=fbLiked.value.filter(id=>id!==item.id);if(d.liked)fbLiked.value.push(item.id)}catch(e){fbErr.value=e.message}finally{fbLikeBusy.value=fbLikeBusy.value.filter(id=>id!==item.id)}
-}
-async function loadFeedback(){
+ if(fbLoading.value||fbBusy.value||fbLikeBusy.value)return;
+ fbLikeBusy.value=true;fbListError.value='';
  try{
-  const d=await api('/feedback');
-  fbItems.value=d.items||[];
-  fbTotal.value=d.total||0;
-  fbAvg.value=d.average_rating||0;
-  if(d.rating_counts)fbCounts.value=d.rating_counts;
-  if(feedbackPage){const state=await api('/feedback/state');fbLiked.value=state.liked_ids||[]}
- }catch{}
+  const d=await api('/feedback/'+item.id+'/like',{method:fbLiked.value.includes(item.id)?'DELETE':'PUT'});
+  item.likes=d.likes;
+  fbLiked.value=fbLiked.value.filter(id=>id!==item.id);
+  if(d.liked)fbLiked.value.push(item.id);
+  // A review can fall out of the top 50 after an unlike.
+  if(!d.liked&&fbSort.value==='liked'&&fbItems.value.length===50)await loadFeedback('liked');
+ }catch(e){fbListError.value=e.message}
+ finally{fbLikeBusy.value=false}
+}
+function applyFeedback(data){
+ fbItems.value=data.items||[];
+ fbTotal.value=data.total||0;
+ fbAvg.value=data.average_rating||0;
+ if(data.rating_counts)fbCounts.value=data.rating_counts;
+ if(data.liked_ids)fbLiked.value=data.liked_ids;
+}
+async function loadFeedback(sort=fbSort.value){
+ if(fbLoading.value)return;
+ fbLoading.value=true;
+ fbListError.value='';
+ try{
+  applyFeedback(await api(feedbackUrl(sort)));
+  fbSort.value=sort;
+ }catch(e){fbListError.value=e.message||'Could not load reviews.'}
+ finally{fbLoading.value=false}
 }
 async function submitFeedback(){
- if(fbBusy.value)return;
+ if(fbBusy.value||fbLoading.value||fbLikeBusy.value)return;
  fbErr.value='';fbMsg.value='';
  if(fbText.value.trim().length<3){fbErr.value='Please write at least a few words of feedback.';return}
  fbBusy.value=true;
  try{
-  const d=await api('/feedback',{method:'POST',body:{name:fbName.value.trim(),stars:fbStars.value,message:fbText.value.trim()}});
-  fbItems.value=d.items||[];
-  fbTotal.value=d.total||0;
-  fbAvg.value=d.average_rating||0;
-  if(d.rating_counts)fbCounts.value=d.rating_counts;
+  const url=feedbackPage?feedbackUrl(fbSort.value):'/feedback';
+  const d=await api(url,{method:'POST',body:{name:fbName.value.trim(),stars:fbStars.value,message:fbText.value.trim()}});
+  applyFeedback(d);
   fbText.value='';
   fbMsg.value='Thank you! Your feedback has been published.';
  }catch(e){fbErr.value=e.message||'Could not submit feedback.'}
@@ -175,20 +193,25 @@ async function remove(id){await api('/questions/'+id+'/bookmark',{method:'DELETE
    <label class="feedback-label mt-2">3. Your feedback about MauryaHub<textarea class="form-control" rows="3" maxlength="1500" placeholder="Tell us what you like about the site or what feature we should improve next…" :value="fbText" @input="fbText=$event.target.value" required></textarea></label>
    <p v-if="fbErr" class="alert alert-danger mt-2 mb-0" role="alert">{{fbErr}}</p>
    <p v-if="fbMsg" class="alert alert-success mt-2 mb-0" role="status">{{fbMsg}}</p>
-   <div class="mt-3"><button type="submit" class="btn btn-primary" :disabled="fbBusy">{{fbBusy?'Posting…':'Post feedback'}}</button></div>
+   <div class="mt-3"><button type="submit" class="btn btn-primary" :disabled="fbBusy||fbLoading||fbLikeBusy">{{fbBusy?'Posting…':'Post feedback'}}</button></div>
   </form>
  </div>
 </div>
 <section class="mt-4">
- <div class="section-row"><h2 class="h4 mb-0">Student Feedbacks ({{fbTotal}})</h2></div>
- <div v-if="!fbItems.length" class="empty panel mt-3"><h3>No student feedbacks yet.</h3><p class="muted mb-0">Submit the form above to share the first review of MauryaHub!</p></div>
- <div v-else class="feedback-wall-grid mt-3">
-  <article v-for="item in rankedFeedback" :key="item.id" class="panel feedback-item-card">
+ <div class="section-row d-flex flex-wrap gap-2">
+  <h2 class="h4 mb-0">Student Feedback ({{fbTotal}})</h2>
+  <FeedbackSort :model-value="fbSort" :disabled="fbLoading||fbBusy||fbLikeBusy" @update:model-value="loadFeedback"/>
+ </div>
+ <p v-if="fbLoading" class="muted my-2" role="status">Loading reviews…</p>
+ <p v-if="fbListError" class="alert alert-danger mt-2" role="alert">{{fbListError}} <button type="button" class="text-btn" @click="loadFeedback()">Reload reviews</button></p>
+ <div v-if="!fbLoading&&!fbItems.length&&!fbListError" class="empty panel mt-3"><h3>No student feedbacks yet.</h3><p class="muted mb-0">Submit the form above to share the first review of MauryaHub!</p></div>
+ <div v-if="fbItems.length" class="feedback-wall-grid mt-3" :aria-busy="fbLoading">
+  <article v-for="item in sortedFeedback" :key="item.id" class="panel feedback-item-card">
    <div class="feedback-item-head">
     <div class="feedback-author"><span class="feedback-avatar">{{(item.name||'A').slice(0,1).toUpperCase()}}</span><div><strong>{{item.name}}</strong><small class="muted d-block">{{new Date(item.created_at*1000).toLocaleDateString()}}</small></div></div>
     <span class="feedback-item-stars" :aria-label="item.stars+' out of 5 stars'">{{'★'.repeat(item.stars)}}{{'☆'.repeat(5-item.stars)}}</span>
    </div>
-   <p class="feedback-item-text mb-0">{{item.message}}</p><button type="button" class="feedback-heart" :aria-pressed="fbLiked.includes(item.id)" :aria-label="(fbLiked.includes(item.id)?'Unlike':'Like')+' review by '+item.name" :disabled="fbLikeBusy.includes(item.id)" @click="likeFeedback(item)"><Heart :size="22" aria-hidden="true" :fill="fbLiked.includes(item.id)?'currentColor':'none'"/><span>{{item.likes||0}}</span></button>
+   <p class="feedback-item-text mb-0">{{item.message}}</p><button type="button" class="feedback-heart" :aria-pressed="fbLiked.includes(item.id)" :aria-label="(fbLiked.includes(item.id)?'Unlike':'Like')+' review by '+item.name" :disabled="fbLoading||fbBusy||fbLikeBusy" @click="likeFeedback(item)"><Heart :size="22" aria-hidden="true" :fill="fbLiked.includes(item.id)?'currentColor':'none'"/><span>{{item.likes||0}}</span></button>
   </article>
  </div>
 </section>
@@ -211,7 +234,7 @@ async function remove(id){await api('/questions/'+id+'/bookmark',{method:'DELETE
   <label class="feedback-label mt-2">3. Your feedback about MauryaHub<textarea class="form-control" rows="2" maxlength="1500" placeholder="Share what you like about the site or what we can improve…" :value="fbText" @input="fbText=$event.target.value" required></textarea></label>
   <p v-if="fbErr" class="alert alert-danger mt-2 mb-0" role="alert">{{fbErr}}</p>
   <p v-if="fbMsg" class="alert alert-success mt-2 mb-0" role="status">{{fbMsg}} <a href="/feedback" class="fw-semibold ms-1">See all student feedbacks →</a></p>
-  <div class="mt-3"><button type="submit" class="btn btn-primary" :disabled="fbBusy">{{fbBusy?'Posting…':'Post feedback'}}</button></div>
+  <div class="mt-3"><button type="submit" class="btn btn-primary" :disabled="fbBusy||fbLoading||fbLikeBusy">{{fbBusy?'Posting…':'Post feedback'}}</button></div>
  </form>
 </section>
 <SupportEntry/>

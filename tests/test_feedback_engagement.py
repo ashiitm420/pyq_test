@@ -66,15 +66,41 @@ def test_feedback_ranks_all_reviews_before_limit_and_refreshes_after_unlike(clie
     db.session.add_all(rows);db.session.flush()
     oldest,second,newest=rows[0].id,rows[1].id,rows[-1].id
     db.session.add_all([FeedbackLike(feedback_id=oldest,guest_hash='visitor-a'),FeedbackLike(feedback_id=second,guest_hash='visitor-b')]);db.session.commit()
-    data=client.get('/api/feedback').json
+    latest=client.get('/api/feedback').json
+    assert len(latest['items'])==50
+    assert latest['items'][0]['id']==newest
+    assert oldest not in [row['id'] for row in latest['items']]
+    liked_url='/api/feedback?sort=liked'
+    data=client.get(liked_url).json
     assert len(data['items'])==50
     assert [r['id'] for r in data['items'][:3]]==[second,oldest,newest]
     assert client.put(f'/api/feedback/{oldest}/like',headers=h).json['likes']==2
-    assert client.get('/api/feedback').json['items'][0]['id']==oldest
+    assert client.get(liked_url).json['items'][0]['id']==oldest
+    assert client.get(liked_url+'&viewer=1').json['liked_ids']==[oldest]
+    assert 'liked_ids' not in client.get(liked_url).json
+    assert client.get('/api/feedback?viewer=1').json['liked_ids']==[]
     assert client.delete(f'/api/feedback/{oldest}/like',headers=h).json['likes']==1
-    assert client.get('/api/feedback').json['items'][0]['id']==second
-    # Closed or non-feedback messages never enter the public ranking.
-    rows[1].status='RESOLVED';rows[0].topic='General enquiry';db.session.commit()
-    from backend.content_cache import forget
-    forget('site-feedback')
-    assert client.get('/api/feedback').json['items'][0]['id']==newest
+    assert client.get(liked_url).json['items'][0]['id']==second
+    # Moderation invalidates both views.
+    admin=login(client,admin=True)
+    assert client.patch(f'/api/admin/contact-messages/{second}',json={'status':'RESOLVED'},headers=admin).status_code==200
+    assert client.delete(f'/api/admin/contact-messages/{oldest}',headers=admin).status_code==200
+    assert client.get(liked_url).json['items'][0]['id']==newest
+    assert client.get('/api/feedback?sort=unknown').status_code==400
+
+
+def test_admin_inbox_sort_applies_before_pagination(client):
+    login(client,admin=True)
+    rows=[ContactMessage(name=f'Student {i}',email='feedback@mauryahub.in',topic='Site feedback · 5★',
+                         message='Helpful practice',status='OPEN') for i in range(22)]
+    db.session.add_all(rows);db.session.flush()
+    oldest,newest=rows[0].id,rows[-1].id
+    db.session.add(FeedbackLike(feedback_id=oldest,guest_hash='visitor-a'));db.session.commit()
+    url='/api/admin/contact-messages'
+    assert client.get(url).json['items'][0]['id']==newest
+    assert client.get(url+'?page=2').json['items'][-1]['id']==oldest
+    ranked=client.get(url+'?sort=liked').json
+    assert ranked['total']==22
+    assert ranked['items'][0]['id']==oldest and ranked['items'][0]['likes']==1
+    assert ranked['items'][1]['id']==newest
+    assert client.get(url+'?status=RESOLVED&sort=liked').json['items']==[]

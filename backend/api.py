@@ -274,19 +274,43 @@ def home():
 
 
 SITE_FEEDBACK_CACHE_KEY = 'site-feedback'
+SITE_FEEDBACK_LIKED_CACHE_KEY = 'site-feedback:liked'
+SITE_FEEDBACK_TOPIC = 'Site feedback · %'
 
-def _load_site_feedback():
-    # Rank before limiting so an older popular review can reach the top.
-    like_counts = db.session.query(
+
+def feedback_sort():
+    sort = request.args.get('sort', 'latest')
+    if sort not in ('latest', 'liked'):
+        abort(400, description='Invalid feedback sort order.')
+    return sort
+
+
+def feedback_like_count():
+    return (select(func.count()).where(FeedbackLike.feedback_id == ContactMessage.id)
+            .correlate(ContactMessage).scalar_subquery())
+
+
+def feedback_ranked_query(query):
+    counts = db.session.query(
         FeedbackLike.feedback_id, func.count().label('likes')
     ).group_by(FeedbackLike.feedback_id).subquery()
-    likes = func.coalesce(like_counts.c.likes, 0)
-    rows = db.session.query(ContactMessage, likes).outerjoin(
-        like_counts, like_counts.c.feedback_id == ContactMessage.id
-    ).filter(
-        ContactMessage.topic.like('Site feedback · %'),
+    likes = func.coalesce(counts.c.likes, 0)
+    return query.outerjoin(counts, counts.c.feedback_id == ContactMessage.id).add_columns(likes).order_by(likes.desc())
+
+
+def invalidate_site_feedback():
+    from .content_cache import forget
+    forget(SITE_FEEDBACK_CACHE_KEY)
+    forget(SITE_FEEDBACK_LIKED_CACHE_KEY)
+
+
+def _load_site_feedback(sort):
+    query = ContactMessage.query.filter(
+        ContactMessage.topic.like(SITE_FEEDBACK_TOPIC),
         ContactMessage.status == 'OPEN'
-    ).order_by(likes.desc(), ContactMessage.id.desc()).limit(50).all()
+    )
+    query = feedback_ranked_query(query) if sort == 'liked' else query.add_columns(feedback_like_count())
+    rows = query.order_by(ContactMessage.id.desc()).limit(50).all()
     items = []
     counts = {'5': 0, '4': 0, '3': 0, '2': 0, '1': 0}
     total_stars = 0
@@ -310,17 +334,40 @@ def _load_site_feedback():
     avg = round(total_stars / total, 1) if total else 0.0
     return {'items': items, 'total': total, 'average_rating': avg, 'rating_counts': counts}
 
+def _site_feedback(sort):
+    from .content_cache import cached
+
+    latest = cached(SITE_FEEDBACK_CACHE_KEY, lambda: _load_site_feedback('latest'))
+    data = latest
+    if sort == 'liked':
+        ranked = cached(SITE_FEEDBACK_LIKED_CACHE_KEY, lambda: _load_site_feedback('liked'))
+        data = {**latest, 'items': ranked['items']}
+
+    # Personalized heart state stays outside both shared cache entries.
+    if request.args.get('viewer') == '1':
+        visitor = session.get('visitor')
+        ids = [item['id'] for item in data['items']]
+        liked = []
+        if visitor and ids:
+            guest_hash = hashlib.sha256(visitor.encode()).hexdigest()
+            liked = [row[0] for row in db.session.query(FeedbackLike.feedback_id).filter(
+                FeedbackLike.guest_hash == guest_hash, FeedbackLike.feedback_id.in_(ids)
+            ).all()]
+        data = {**data, 'liked_ids': liked}
+    return data
+
+
 @api.get('/feedback')
 def get_site_feedback():
-    from .content_cache import cached
-    return jsonify(cached(SITE_FEEDBACK_CACHE_KEY, _load_site_feedback))
+    return jsonify(_site_feedback(feedback_sort()))
+
 
 @api.post('/feedback')
 @limiter.limit('5 per hour')
 @limiter.limit('20 per hour', key_func=ip_key)
 @require_visitor
 def post_site_feedback():
-    from .content_cache import forget
+    sort = feedback_sort()
     data = body()
     name = str(data.get('name') or '').strip()[:80] or 'Anonymous Student'
     message = str(data.get('message') or '').strip()
@@ -343,14 +390,14 @@ def post_site_feedback():
     db.session.add(row)
     db.session.commit()
     # Refresh only the feedback list; papers/courses stay cached.
-    forget(SITE_FEEDBACK_CACHE_KEY)
-    return jsonify(ok=True, **(_load_site_feedback())), 201
+    invalidate_site_feedback()
+    return jsonify(ok=True, **_site_feedback(sort)), 201
 
 
 @api.get('/feedback/state')
 @require_visitor
 def feedback_state():
-    submitted=db.session.query(ContactMessage.id).filter(ContactMessage.guest_hash==g.guest_hash,ContactMessage.topic.like('Site feedback · %')).first() is not None
+    submitted=db.session.query(ContactMessage.id).filter(ContactMessage.guest_hash==g.guest_hash,ContactMessage.topic.like(SITE_FEEDBACK_TOPIC)).first() is not None
     liked=[r[0] for r in db.session.query(FeedbackLike.feedback_id).join(ContactMessage,ContactMessage.id==FeedbackLike.feedback_id).filter(FeedbackLike.guest_hash==g.guest_hash,ContactMessage.status=='OPEN').order_by(FeedbackLike.feedback_id.desc()).limit(50)]
     return jsonify(submitted=submitted,liked_ids=liked)
 
@@ -360,8 +407,7 @@ def feedback_state():
 @limiter.limit('120 per hour',key_func=ip_key)
 @require_visitor
 def feedback_like(id):
-    from .content_cache import forget
-    row=ContactMessage.query.filter(ContactMessage.id==id,ContactMessage.status=='OPEN',ContactMessage.topic.like('Site feedback · %')).with_entities(ContactMessage.id).first()
+    row=ContactMessage.query.filter(ContactMessage.id==id,ContactMessage.status=='OPEN',ContactMessage.topic.like(SITE_FEEDBACK_TOPIC)).with_entities(ContactMessage.id).first()
     if row is None:abort(404,description='This review is no longer available.')
     if request.method=='PUT':
         # Composite primary key handles retries and concurrent clicks atomically.
@@ -373,6 +419,6 @@ def feedback_like(id):
     else:
         changed=FeedbackLike.query.filter_by(feedback_id=id,guest_hash=g.guest_hash).delete(synchronize_session=False)
     db.session.commit()
-    if changed:forget(SITE_FEEDBACK_CACHE_KEY)
+    if changed:invalidate_site_feedback()
     count=FeedbackLike.query.filter_by(feedback_id=id).count()
     return jsonify(id=id,liked=request.method=='PUT',likes=count)

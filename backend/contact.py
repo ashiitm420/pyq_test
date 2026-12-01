@@ -3,7 +3,8 @@ import re
 import secrets
 from flask import request, session, redirect, url_for, abort, jsonify
 from .models import db, ContactMessage
-from .api import require_user, body, integer_argument
+from .api import (require_user, body, integer_argument, feedback_sort, feedback_like_count,
+                  feedback_ranked_query, invalidate_site_feedback)
 
 TOPICS = ('General enquiry', 'Question correction', 'Copyright / removal', 'Privacy request')
 
@@ -48,9 +49,12 @@ def register_contact_routes(admin):
         query = ContactMessage.query
         if status != 'ALL':
             query = query.filter_by(status=status)
+        sort = feedback_sort()
         total = query.count()
+        query = feedback_ranked_query(query) if sort == 'liked' else query.add_columns(feedback_like_count())
         rows = query.order_by(ContactMessage.id.desc()).offset((page - 1) * 20).limit(20).all()
-        return jsonify(items=[{key: getattr(row, key) for key in ('id', 'name', 'email', 'topic', 'message', 'status', 'created_at')} for row in rows], total=total)
+        fields = ('id', 'name', 'email', 'topic', 'message', 'status', 'created_at')
+        return jsonify(items=[{**{key: getattr(row, key) for key in fields}, 'likes': likes} for row, likes in rows], total=total)
 
     @admin.patch('/contact-messages/<int:id>')
     @require_user(True)
@@ -62,9 +66,7 @@ def register_contact_routes(admin):
         row.status = status
         db.session.commit()
         # Inbox changes only affect the public feedback list.
-        from .content_cache import forget
-        from .api import SITE_FEEDBACK_CACHE_KEY
-        forget(SITE_FEEDBACK_CACHE_KEY)
+        invalidate_site_feedback()
         return jsonify(ok=True)
 
     @admin.delete('/contact-messages/<int:id>')
@@ -74,7 +76,5 @@ def register_contact_routes(admin):
         db.session.delete(row)
         db.session.commit()
         # Inbox changes only affect the public feedback list.
-        from .content_cache import forget
-        from .api import SITE_FEEDBACK_CACHE_KEY
-        forget(SITE_FEEDBACK_CACHE_KEY)
+        invalidate_site_feedback()
         return jsonify(ok=True)

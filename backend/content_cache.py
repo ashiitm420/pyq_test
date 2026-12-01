@@ -16,7 +16,7 @@ def _scope(key):
     if key.startswith('admin-solution-summary:'):return 'admin-solutions'
     if key.startswith('paper:'):return 'snapshots'
     if key.startswith('paper-published-solutions:'):return 'solutions'
-    if key == 'site-feedback':return 'other'
+    if key in ('site-feedback', 'site-feedback:liked'):return 'other'
     return 'catalog'
 
 def _changed_scopes(table):

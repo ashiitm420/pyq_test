@@ -3,8 +3,15 @@
 Solutions can now carry an optional `output.visual`: a list of steps, each with a
 title, a short explanation and a Mermaid diagram (graph search, game trees,
 AO*, Rete, goal stack, planning graph, CSP diagrams…). Students see a
-**"Step-by-step diagram · N steps"** button under the written solution, with
-Previous / Next, a colour legend and OPEN/QUEUE-style chips.
+highlighted **"📊 Step-by-step diagram · N steps"** button right where
+Correct / Incorrect is shown (practice feedback and result review), above the
+written solution. Opening it lists every step top to bottom (scroll, no
+Previous/Next), with step chips to jump, a green **Final answer** card for the
+last step, a colour legend, OPEN/QUEUE-style chips, short note boxes inside the
+diagrams, dark-mode colours and **tap-to-zoom** (full screen, pinch / wheel /
+drag, Esc to close). Diagrams are drawn one at a time as they scroll into view;
+Mermaid and the paper's diagram file start downloading when the student
+hovers, touches or focuses the button.
 
 v1 files keep working unchanged. The written solution is always complete on its
 own; the diagram is an extra.

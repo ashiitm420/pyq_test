@@ -1,16 +1,19 @@
 // Lazy loader for step-by-step solution diagrams.
 //
-// Nothing here runs until a student presses "Step-by-step diagram". Each paper's
-// diagrams are ONE small gzip file (about 10 KB). The browser reads it straight
-// from R2 when a signed URL is offered, and falls back to the site's proxy route
-// otherwise. Mermaid (about 240 KB gzip, browser-cached) comes from jsDelivr,
-// so Render, Supabase and the service worker never carry diagram bytes.
+// Nothing here runs until a student shows intent (presses, hovers or focuses the
+// "Step-by-step diagram" button). Each paper's diagrams are ONE small gzip file
+// (about 10 KB) read straight from R2 when a signed URL is offered, or through
+// the site's proxy route otherwise. Mermaid (about 240 KB gzip, browser-cached)
+// comes from jsDelivr, so Render, Supabase and the service worker never carry
+// diagram bytes. Diagrams are drawn one at a time so old phones stay smooth.
 
 export const MERMAID_URL='https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.esm.min.mjs';
 
 const papers=new Map(); // paper_id -> Promise<Map<question_id, {version, visual}>>
 let mermaidPromise=null;
 let renderCount=0;
+let queue=Promise.resolve();
+let currentTheme=null;
 
 async function gunzipJson(response){
   const bytes=new Uint8Array(await response.arrayBuffer());
@@ -63,20 +66,35 @@ export async function questionVisual(paperId,questionId,fetcher){
 
 export function loadMermaid(importer=url=>import(/* @vite-ignore */ url)){
   if(!mermaidPromise){
-    mermaidPromise=importer(MERMAID_URL).then(m=>{
-      const mermaid=m.default||m;
-      mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'base',flowchart:{htmlLabels:true,curve:'basis'},fontFamily:'inherit'});
-      return mermaid;
-    });
+    mermaidPromise=importer(MERMAID_URL).then(m=>m.default||m);
     mermaidPromise.catch(()=>{mermaidPromise=null});
   }
   return mermaidPromise;
 }
 
-export async function renderDiagram(code,importer){
-  const mermaid=await loadMermaid(importer);
-  const {svg}=await mermaid.render('pyqv'+(++renderCount),code);
-  return svg;
+export function siteTheme(){
+  return typeof document!=='undefined'&&document.documentElement?.dataset?.theme==='dark'?'dark':'light';
 }
 
-export function _resetForTests(){papers.clear();mermaidPromise=null;renderCount=0}
+function configure(mermaid,theme){
+  if(theme===currentTheme)return;
+  mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:theme==='dark'?'dark':'base',
+    flowchart:{htmlLabels:true,curve:'basis'},fontFamily:'inherit',
+    themeVariables:theme==='dark'?{background:'#111827',lineColor:'#9ca3af',textColor:'#e5e7eb'}:{}});
+  currentTheme=theme;
+}
+
+// One diagram at a time: scrolling through many steps never runs several
+// layouts in parallel on a slow phone.
+export function renderDiagram(code,{theme=siteTheme(),importer}={}){
+  const job=queue.then(async()=>{
+    const mermaid=await loadMermaid(importer);
+    configure(mermaid,theme);
+    const {svg}=await mermaid.render('pyqv'+(++renderCount),code);
+    return svg;
+  });
+  queue=job.catch(()=>{});
+  return job;
+}
+
+export function _resetForTests(){papers.clear();mermaidPromise=null;renderCount=0;queue=Promise.resolve();currentTheme=null}

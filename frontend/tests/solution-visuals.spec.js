@@ -1,5 +1,5 @@
 import {it,expect,vi,afterEach} from 'vitest';import {mount,flushPromises} from '@vue/test-utils';import {gzipSync} from 'node:zlib';
-import {loadPaperVisuals,questionVisual,loadMermaid,MERMAID_URL,_resetForTests} from '../src/solutionVisuals';
+import {loadPaperVisuals,questionVisual,renderDiagram,MERMAID_URL,_resetForTests} from '../src/solutionVisuals';
 const mocks=vi.hoisted(()=>({api:vi.fn(),render:vi.fn()}));
 vi.mock('../src/api',()=>({api:mocks.api}));
 afterEach(()=>{vi.restoreAllMocks();mocks.api.mockReset();mocks.render.mockReset();_resetForTests()});
@@ -29,29 +29,42 @@ it('retries after a failed index request instead of caching the failure',async()
   expect((await loadPaperVisuals(8,fetcher)).size).toBe(0);
 });
 
-it('imports Mermaid lazily from the pinned CDN build in strict mode',async()=>{
-  const initialize=vi.fn();const importer=vi.fn(async()=>({default:{initialize,render:vi.fn()}}));
-  await loadMermaid(importer);await loadMermaid(importer);
-  expect(importer).toHaveBeenCalledTimes(1);expect(importer).toHaveBeenCalledWith(MERMAID_URL);
+it('imports Mermaid lazily from the pinned CDN build, strict mode, one diagram at a time',async()=>{
+  const initialize=vi.fn();let running=0,max=0;
+  const render=vi.fn(async(id,code)=>{running++;max=Math.max(max,running);await new Promise(r=>setTimeout(r,5));running--;return {svg:'<svg>'+code+'</svg>'}});
+  const importer=vi.fn(async()=>({default:{initialize,render}}));
+  const out=await Promise.all([renderDiagram('a',{importer,theme:'light'}),renderDiagram('b',{importer,theme:'light'}),renderDiagram('c',{importer,theme:'dark'})]);
+  expect(out).toEqual(['<svg>a</svg>','<svg>b</svg>','<svg>c</svg>']);
+  expect(max).toBe(1);expect(importer).toHaveBeenCalledTimes(1);expect(importer).toHaveBeenCalledWith(MERMAID_URL);
   expect(MERMAID_URL).toMatch(/^https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@\d+\.\d+\.\d+\//);
-  expect(initialize.mock.calls[0][0].securityLevel).toBe('strict');
+  expect(initialize).toHaveBeenCalledTimes(2);// light once, then dark
+  expect(initialize.mock.calls[0][0].securityLevel).toBe('strict');expect(initialize.mock.calls[1][0].theme).toBe('dark');
 });
 
-it('shows the button only for solutions with a diagram and loads nothing until clicked',async()=>{
-  vi.doMock('../src/solutionVisuals',()=>({questionVisual:vi.fn(async()=>visual),renderDiagram:mocks.render}));
+it('shows a highlighted button, then every step stacked for scrolling with a final card and zoom',async()=>{
+  vi.doMock('../src/solutionVisuals',()=>({questionVisual:vi.fn(async()=>visual),renderDiagram:mocks.render,loadMermaid:vi.fn(async()=>({})),siteTheme:()=>'light'}));
   mocks.render.mockImplementation(async code=>`<svg data-code="${code.includes('G')?'2':'1'}"></svg>`);
   const {default:SavedAISolution}=await import('../src/SavedAISolution.vue?visual');
   const plain=mount(SavedAISolution,{props:{attemptId:1,questionId:42,saved:{available:true,text:'Text only.'}}});
   await flushPromises();expect(plain.text()).not.toContain('Step-by-step');plain.unmount();
-  const w=mount(SavedAISolution,{props:{attemptId:1,questionId:42,saved:{available:true,text:'Explained.',visual:{paper_id:7,steps:2}}}});
+  const hidden=mount(SavedAISolution,{props:{attemptId:1,questionId:42,hideVisual:true,saved:{available:true,text:'Shown above.',visual:{paper_id:7,steps:2}}}});
+  await flushPromises();await new Promise(r=>setTimeout(r,20));expect(hidden.find('.visual-toggle').exists()).toBe(false);hidden.unmount();
+  const w=mount(SavedAISolution,{attachTo:document.body,props:{attemptId:1,questionId:42,saved:{available:true,text:'Explained.',visual:{paper_id:7,steps:2}}}});
   await vi.waitFor(()=>expect(w.find('.visual-toggle').exists()).toBe(true));
   const toggle=w.find('.visual-toggle');expect(toggle.text()).toContain('2 steps');expect(mocks.render).not.toHaveBeenCalled();
-  await toggle.trigger('click');await vi.waitFor(()=>expect(w.find('svg[data-code="1"]').exists()).toBe(true));
-  expect(w.text()).toContain('Step 1 — Expand S');expect(w.text()).toContain('B (h=2)');expect(w.find('svg[data-code="1"]').exists()).toBe(true);
-  await w.findAll('button').find(b=>b.text().startsWith('Next')).trigger('click');await flushPromises();
-  expect(w.text()).toContain('Step 2 of 2');expect(w.find('svg[data-code="2"]').exists()).toBe(true);
-  await w.findAll('button').find(b=>b.text().startsWith('← Previous')).trigger('click');await flushPromises();
-  expect(mocks.render).toHaveBeenCalledTimes(2); // step 1 SVG reused from memory
-  expect(mocks.api).not.toHaveBeenCalled();
+  // The button comes before the written solution.
+  expect(w.html().indexOf('visual-toggle')).toBeLessThan(w.html().indexOf('Explained.'));
+  await toggle.trigger('click');
+  await vi.waitFor(()=>expect(w.findAll('.visual-svg svg')).toHaveLength(2));
+  expect(w.findAll('button').some(b=>b.text().startsWith('Next'))).toBe(false);
+  expect(w.text()).toContain('Step 1 of 2');expect(w.text()).toContain('✅ Final answer');expect(w.find('.visual-step.final').exists()).toBe(true);
+  expect(w.text()).toContain('B (h=2)');expect(w.findAll('.visual-chips button')).toHaveLength(2);
+  await w.find('.visual-svg').trigger('click');await flushPromises();
+  const dialog=document.querySelector('.diagram-zoom');expect(dialog).not.toBe(null);expect(dialog.querySelector('svg[data-code="1"]')).not.toBe(null);
+  document.querySelector('.zoom-actions [aria-label="Zoom in"]').click();await flushPromises();
+  expect(document.querySelector('.zoom-content').style.transform).toContain('scale(1.25)');
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));await flushPromises();
+  expect(document.querySelector('.diagram-zoom')).toBe(null);
+  expect(mocks.render).toHaveBeenCalledTimes(2);expect(mocks.api).not.toHaveBeenCalled();
   w.unmount();vi.doUnmock('../src/solutionVisuals');
 });

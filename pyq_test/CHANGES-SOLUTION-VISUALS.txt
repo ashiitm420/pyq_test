@@ -1,0 +1,22 @@
+Step-by-step solution diagrams (pyq-solutions v2) — changed files
+==================================================================
+New
+  backend/solution_visuals.py                          validation, gzip pack, R2 store/cleanup, 2 endpoints
+  migrations/versions/b7c4e1d20014_solution_visuals.py ai_solution.visual_path + visual_steps (nullable)
+  frontend/src/SolutionVisual.vue                      lazy step-by-step viewer (Previous/Next, legend, chips)
+  frontend/src/solutionVisuals.js                      loads paper file from R2 (or proxy) + Mermaid from jsDelivr
+  tools/ai-worker/SOLUTION_VISUAL_RULES.txt            visual rules added to exported BUNDLE_PROMPT
+  tests/test_solution_visuals.py                       8 backend tests (incl. fake-R2 upload/sign/cleanup)
+  frontend/tests/solution-visuals.spec.js              5 frontend tests
+  docs/SOLUTION-VISUALS.md                             setup (R2 CORS), costs, behaviour
+Modified
+  backend/models.py              two nullable columns on AISolution
+  backend/ai_solutions.py        v1+v2 import, visual validation/storage, pointer in cached solution map,
+                                 'visual' {paper_id, steps} in student solution payloads, v2 bundle export
+  backend/__init__.py            blueprint, CSP (jsDelivr script, R2 connect-src), cache headers, env switch
+  frontend/src/SavedAISolution.vue      shows the diagram button (async component)
+  frontend/src/ImportSolutionBundle.vue accepts v2, shows diagram counts in preview
+  tests/test_solution_bundles.py        export prompt now v2
+  frontend/dist/                        rebuilt (npm run build)
+Verification: 419 backend tests, 177 frontend tests, production build, alembic upgrade/downgrade,
+end-to-end browser run (import v2 -> submit -> review -> 5-step diagram, no CSP violations).

@@ -1,0 +1,31 @@
+VISUAL STEP-BY-STEP DIAGRAMS (output.visual, optional)
+- Add output.visual for every question whose solution depends on a figure or a process that changes step by step: graph/tree search (BFS, DFS, Best First, A*, B&B), game trees (minimax, alpha-beta, SSS*), AND-OR graphs (AO*), Rete networks, goal-stack traces, planning graphs, CSP constraint/matching diagrams, grids. Omit it for purely conceptual or formula questions.
+- The explanation must still be complete without the visual (it is the fallback and the v1 export).
+- Shape:
+  "visual": {
+    "type": "stepwise",
+    "renderer": "mermaid",
+    "legend": [ {"color": "#bbf7d0", "border": "#16a34a", "label": "SOLVED"} ],
+    "steps": [
+      { "title": "Step 1 — Expand S",
+        "text": "Short simple-English explanation of this step; **bold** and \\( \\) LaTeX allowed.",
+        "lists": { "OPEN": ["B (h=2)", "A (h=4)"], "CLOSED": ["S"] },
+        "diagram": { "type": "mermaid", "code": "flowchart TB\n  S[\"S h=4\"] --- A[\"A h=4\"]\n  ..." } }
+    ]
+  }
+- 1 to 15 steps. Each step's diagram is a COMPLETE Mermaid diagram (not a diff): redraw the same graph with the same node ids each step and change only colours/labels, so the student sees what changed.
+- Allowed diagram types: flowchart (TB or LR) and block-beta (for grids/stacks). Do not use %%{init}%% directives, click, links, HTML tags other than <b> and <br/>, or scripts.
+- Use this colour vocabulary with classDef + class, and linkStyle for edges, and give the matching legend:
+  unseen  fill:#ffffff,stroke:#9ca3af                          not generated yet
+  live    fill:#dbeafe,stroke:#2563eb,stroke-width:2px         in OPEN / LIVE / on current path
+  current fill:#fed7aa,stroke:#ea580c,stroke-width:4px         node being expanded/processed now
+  done    fill:#e5e7eb,stroke:#6b7280                          CLOSED / finished
+  good    fill:#bbf7d0,stroke:#16a34a,stroke-width:3px         goal, SOLVED, final path, explored leaf
+  pruned  fill:#fee2e2,stroke:#dc2626,stroke-dasharray:5 4     pruned / purged / rejected
+  optimal fill:#ede9fe,stroke:#7c3aed,stroke-width:3px         chosen rule/action or a comparison path
+  andnode fill:#fef3c7,stroke:#d97706                          AND connector in AND-OR graphs
+- Shapes: MAX nodes as boxes ["..."], MIN nodes as circles (("...")), primitive/terminal nodes as double circles ((("..."))), AND connectors as {{"AND"}}. Put node values in labels, e.g. A["A 56"]. Edge costs as ---|2|.
+- The diagram must be mathematically faithful to the source figure: same nodes, edges, costs and left-to-right order. Never invent nodes.
+- Step text: 1–1500 chars; title ≤160 chars; each diagram code ≤20000 chars; whole visual ≤200 KB; at most 10 legend items. Mermaid code is a JSON string: newlines as \n, double quotes escaped as \".
+- lists (optional): up to 6 named lists of short strings (OPEN, CLOSED, QUEUE, STATE, PLAN …) shown as chips beside the diagram.
+- The website stores all diagrams of a paper as one small compressed file and draws them only when a student opens them, so prefer clear, compact diagrams over very large ones.

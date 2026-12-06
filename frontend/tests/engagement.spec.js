@@ -82,9 +82,11 @@ it('skips the support popup on practice results and direct result visits', async
 
 it('renders real snapshot numbers and no live request', () => {
   const w = mount(QuizRecap);
-  expect(w.text()).toContain('2,300');
-  expect(w.text()).toContain('500');
-  expect(w.text()).toContain('200');
+  expect(w.text()).toContain('5,300');
+  expect(w.text()).toContain('1,300');
+  expect(w.text()).toContain('900');
+  expect(w.text()).toContain('400');
+  expect(w.text()).toContain('5 Dec 2026');
   expect(w.text()).toContain('Reach estimated from participating browsers');
   expect(w.text()).not.toContain('QUIZ 1');
   expect(api).not.toHaveBeenCalled();

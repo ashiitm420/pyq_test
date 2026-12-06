@@ -4,15 +4,15 @@ The homepage recap replaces the unused homepage course pager below catalog total
 
 ## Snapshot
 
-`frontend/src/quizRecap.js` holds the 16 Nov database-derived snapshot: 2,357 starts, 580 completions, 228 distinct papers, 580 distinct browser identities. Window: 11 Oct through 15 Nov 2026 IST, across exam types. These are recorded platform counts, not Quiz-1-only attempts or verified students. Starts include repeats. Completions exclude submissions after midnight on 16 Nov IST.
+`frontend/src/quizRecap.js` holds the 6 Dec database-derived snapshot: 5,373 starts, 1,389 completions, 447 distinct papers, 993 distinct browser identities. Window: 11 Oct through 5 Dec 2026 IST, across exam types. These are recorded platform counts, not Quiz-1-only attempts or verified students. Starts include repeats. Completions exclude submissions after midnight on 6 Dec IST. (Previous snapshot, 16 Nov: 2,357 / 580 / 228 / 580.) The card shows each value rounded down to the hundred: 900+ reach, 5,300+ starts, 1,300+ completed, 400+ papers.
 
-No runtime fetching, aggregation or polling. After Quiz 2, run this once with the new cutoff, then update the values and date labels together:
+No runtime fetching, aggregation or polling. For the next refresh, run this once with the new cutoff (query below shows the 6 Dec one), then update the values and date labels together:
 
 ```sql
 SELECT min(start_day) AS first_recorded_day, count(*) AS starts,
- count(completed_at) FILTER (WHERE completed_at < extract(epoch FROM timestamptz '2026-11-16 00:00:00+05:30')) AS completed,
+ count(completed_at) FILTER (WHERE completed_at < extract(epoch FROM timestamptz '2026-12-06 00:00:00+05:30')) AS completed,
  count(DISTINCT browser_key) AS browsers, count(DISTINCT paper_key) AS papers
-FROM analytics_event WHERE start_day <= '2026-11-15';
+FROM analytics_event WHERE start_day <= '2026-12-05';
 ```
 
 ## Prompts
@@ -35,4 +35,4 @@ Additive migration `8b33dd001011` adds one nullable indexed receipt column and a
 
 Keep only the topbar highlighted Notes link; remove the duplicate sidebar button and exam-row Notes card. Put lazy Support checkout buttons beside the homepage heading and result heading, retaining footer/result support access. The result heading always offers Give Feedback, including practice/custom results where automatic prompts are deliberately ineligible. Hearts use an unboxed, compact red outline/filled icon with count at each review card’s bottom-right.
 
-The recap is platform-wide “MauryaHub in numbers”, no Quiz-1 label. Display conservative rounded-down milestones: 500+ estimated learner reach (browser-based), 2,300+ starts, 500+ completed tests and 200+ papers. Do not claim 3,000+ starts without supporting data. A single 850 ms count-up begins when visible, honors reduced motion and disconnects its observer/cancels its frame on unmount. The track is decorative animation, not a fabricated historical trend. No extra API calls or live count inflation.
+The recap is platform-wide “MauryaHub in numbers”, no Quiz-1 label. Display conservative rounded-down milestones: 900+ estimated learner reach (browser-based), 5,300+ starts, 1,300+ completed tests and 400+ papers (6 Dec snapshot). Do not claim more than the latest snapshot supports (6 Dec: 5,300+ starts). A single 850 ms count-up begins when visible, honors reduced motion and disconnects its observer/cancels its frame on unmount. The track is decorative animation, not a fabricated historical trend. No extra API calls or live count inflation.

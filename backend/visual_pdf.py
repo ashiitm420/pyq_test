@@ -86,13 +86,17 @@ def layout_document(doc,asset_dir,sha,ocr=True):
                 if indicator:
                     indicators.setdefault(near[0],[]).append({'kind':indicator,'method':'embedded_indicator_pixels','page':pn});continue
                 # Keep diagrams and inline math, including small monochrome glyph images.
-                token=f'{sha[:16]}_{pn}_{len(assets)}';path=token+'.png'
                 with Image.open(io.BytesIO(im['image'])) as source:
                     if source.width*source.height>16000000:
                         raise ValueError('Embedded image exceeds 16 million pixels; process a reduced-resolution source')
                     converted=source.convert('RGBA')
-                    try:converted.save(Path(asset_dir)/path)
+                    try:
+                        buffer=io.BytesIO();converted.save(buffer,format='PNG');png=buffer.getvalue()
                     finally:converted.close()
+                # Content-addressed name: reprocessing the same PDF with newer parser code
+                # (different image order/skips) must never collide with an older R2 object.
+                token=f'{sha[:16]}_{pn}_{len(assets)}_{hashlib.sha256(png).hexdigest()[:12]}';path=token+'.png'
+                (Path(asset_dir)/path).write_bytes(png)
                 assets[token]={'path':path,'page':pn,'bbox':list(rect),'width':rect.width/11,'height':rect.height/11}
                 marker=' [[IMAGE:'+token+']] '
                 option_target=next((line_of(n) for n,(key,b) in enumerate(ids) if rect.x0>=b.x1 and abs(rect.y1-b.y1)<6),None)

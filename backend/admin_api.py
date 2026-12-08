@@ -213,6 +213,42 @@ def delete_paper(id):
     db.session.delete(p);db.session.commit()
     return jsonify(deleted=True,id=id)
 
+def _delete_request():
+    from .library_campaign import paper_delete_scope
+    b=body()
+    ids=b.get('paper_ids')
+    if ids is not None:
+        if not isinstance(ids,list) or not ids or len(ids)>1000 or any(type(x) is not int for x in ids):abort(400,description='paper_ids must be a list of paper ids')
+        papers=paper_delete_scope(paper_ids=ids)
+        phrase='DELETE';label='papers '+','.join(map(str,ids[:20]))
+    else:
+        term=db.get_or_404(Term,b.get('term_id'))
+        exam=db.get_or_404(ExamType,b.get('exam_type_id')) if b.get('exam_type_id') else None
+        session=str(b.get('session') or '').upper()
+        if session not in ('','FN','AN'):abort(400,description='Session must be FN or AN')
+        level=b.get('level') or None
+        papers=paper_delete_scope(term_id=term.id,exam_type_id=exam.id if exam else None,session=session,level=level)
+        phrase='DELETE '+term.name
+        label=' · '.join(x for x in [term.name,exam.name if exam else 'all exams',session,level or 'all levels'] if x)
+    return b,papers,phrase,label
+
+@admin.post('/papers/delete-preview')
+@require_user(True)
+def delete_papers_preview():
+    from .library_campaign import paper_delete_preview
+    _,papers,phrase,label=_delete_request()
+    return jsonify(**paper_delete_preview(papers),confirmation=phrase,scope=label)
+
+@admin.post('/papers/delete')
+@require_user(True)
+def delete_papers_now():
+    from .library_campaign import delete_papers
+    b,papers,phrase,label=_delete_request()
+    if str(b.get('confirmation','')).strip()!=phrase:abort(400,description=f'Type {phrase} exactly to confirm.')
+    if not papers:return jsonify(deleted=0)
+    try:return jsonify(delete_papers(papers,g.user.id,label))
+    except RuntimeError as exc:abort(409,description=str(exc))
+
 def _workbook_upload():
     upload=request.files.get('file')
     if not upload or not upload.filename.lower().endswith('.xlsx'):abort(400,description='Select an XLSX workbook')

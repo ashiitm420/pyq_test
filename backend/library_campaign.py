@@ -191,3 +191,84 @@ def group_papers(stage,term_id,state='pending',level=None):
     latest_ids=db.session.query(func.max(IngestionFile.id)).group_by(IngestionFile.paper_id)
     latest={f.paper_id:f for f in db.session.query(IngestionFile.paper_id,IngestionFile.status).filter(IngestionFile.id.in_(latest_ids)).all()}
     return [p for p in papers if _stage(p)[0]==stage and _paper_state(p,ready,latest)==state]
+
+
+def paper_delete_scope(paper_ids=None,term_id=None,exam_type_id=None,session=None,level=None):
+    """Resolve a delete request to paper ids: explicit ids, or one term (optionally one exam/session/level)."""
+    if paper_ids:
+        return [pid for pid, in db.session.query(Paper.id).filter(Paper.id.in_(paper_ids)).order_by(Paper.id)]
+    if not term_id:return []
+    q=db.session.query(Paper.id).filter(Paper.term_id==term_id)
+    if exam_type_id:q=q.filter(Paper.exam_type_id==exam_type_id)
+    if session:q=q.filter(func.upper(func.coalesce(Paper.session,''))==session.upper())
+    if level:q=q.join(Course,Course.id==Paper.course_id).filter(Course.level==level)
+    return [pid for pid, in q.order_by(Paper.id)]
+
+
+def paper_delete_preview(papers):
+    questions=[qid for qid, in db.session.query(Question.id).filter(Question.paper_id.in_(papers))] if papers else []
+    files=[fid for fid, in db.session.query(IngestionFile.id).filter(IngestionFile.paper_id.in_(papers))] if papers else []
+    stale_before=time.time()-1800
+    live=IngestionFile.query.filter(IngestionFile.paper_id.in_(papers),IngestionFile.status.in_(['FETCHING','PROCESSING']),
+                                    IngestionFile.started_at.isnot(None),IngestionFile.started_at>=stale_before).count() if papers else 0
+    mixed=db.session.query(Attempt.id).join(AttemptAnswer,AttemptAnswer.attempt_id==Attempt.id).filter(
+        AttemptAnswer.question_id.in_(questions),or_(Attempt.paper_id.is_(None),Attempt.paper_id.notin_(papers))).distinct().count() if questions else 0
+    blockers=['A paper in this selection is processing right now. Wait for it to finish, then delete.'] if live else []
+    rows=(db.session.query(Paper.id,Paper.name,Course.name,Term.name,ExamType.name,Paper.session)
+          .join(Course,Course.id==Paper.course_id).join(Term,Term.id==Paper.term_id).join(ExamType,ExamType.id==Paper.exam_type_id)
+          .filter(Paper.id.in_(papers)).order_by(Course.name,Paper.id).limit(60).all()) if papers else []
+    return {'counts':{'papers':len(papers),'questions':len(questions),'imports':len(files),
+                      'attempts':Attempt.query.filter(Attempt.paper_id.in_(papers)).count() if papers else 0,
+                      'custom_exam_attempts':mixed,
+                      'solutions':AISolution.query.filter(AISolution.question_id.in_(questions)).count() if questions else 0,
+                      'bookmarks':Bookmark.query.filter(Bookmark.question_id.in_(questions)).count() if questions else 0,
+                      'cross_listed_copies':Paper.query.filter(Paper.id.notin_(papers),Paper.canonical_paper_id.in_(papers)).count() if papers else 0},
+            'papers':[{'id':r[0],'name':r[1],'course':r[2],'term':r[3],'exam':r[4],'session':r[5] or ''} for r in rows],
+            'blockers':blockers}
+
+
+def delete_papers(papers,user_id,scope_label=''):
+    """Permanently delete papers and everything that hangs off them.
+
+    Student attempts on these papers (and custom exams that used their questions) are
+    removed too. Cross-listed copies elsewhere lose the shared question bank and go
+    back to CATALOG_ONLY. Workbook provenance is removed, so a later Catalog Sync
+    may add the papers again. R2 objects are left untouched (no bulk storage calls).
+    """
+    if not papers:return {'deleted':0}
+    Paper.query.filter(Paper.id.in_(papers)).with_for_update().all()
+    IngestionFile.query.filter(IngestionFile.paper_id.in_(papers)).with_for_update().all()
+    preview=paper_delete_preview(papers)
+    if preview['blockers']:raise RuntimeError(' '.join(preview['blockers']))
+    questions=[qid for qid, in db.session.query(Question.id).filter(Question.paper_id.in_(papers))]
+    files=[fid for fid, in db.session.query(IngestionFile.id).filter(IngestionFile.paper_id.in_(papers))]
+    attempts={aid for aid, in db.session.query(Attempt.id).filter(Attempt.paper_id.in_(papers))}
+    if questions:
+        attempts|={aid for aid, in db.session.query(AttemptAnswer.attempt_id).filter(AttemptAnswer.question_id.in_(questions)).distinct()}
+    attempts=list(attempts)
+    ingestion_batches=[bid for bid, in db.session.query(IngestionFile.batch_id).filter(IngestionFile.paper_id.in_(papers)).distinct()]
+    solution_batches=[bid for bid, in db.session.query(SolutionJob.batch_id).filter(SolutionJob.question_id.in_(questions)).distinct()] if questions else []
+    for model,column,ids in [(SolutionJob,SolutionJob.question_id,questions),(AISolution,AISolution.question_id,questions),
+        (Bookmark,Bookmark.question_id,questions),(ContentReport,ContentReport.question_id,questions),
+        (QuestionReview,QuestionReview.question_id,questions),(ContentQualityReview,ContentQualityReview.question_id,questions),
+        (AttemptAnswer,AttemptAnswer.attempt_id,attempts),(Attempt,Attempt.id,attempts),
+        (PaperProgress,PaperProgress.paper_id,papers),(StudyPaperSettings,StudyPaperSettings.paper_id,papers),
+        (QuestionImage,QuestionImage.question_id,questions),(QuestionOption,QuestionOption.question_id,questions),
+        (Question,Question.paper_id,papers),(SourceEntry,SourceEntry.paper_id,papers)]:
+        if ids:model.query.filter(column.in_(ids)).delete(synchronize_session=False)
+    if files:
+        Question.query.filter(Question.ingestion_file_id.in_(files)).update({Question.ingestion_file_id:None},synchronize_session=False)
+        IngestionFile.query.filter(IngestionFile.duplicate_of_id.in_(files)).update({IngestionFile.duplicate_of_id:None},synchronize_session=False)
+        IngestionFile.query.filter(IngestionFile.id.in_(files)).delete(synchronize_session=False)
+    Paper.query.filter(Paper.id.notin_(papers),Paper.canonical_paper_id.in_(papers)).update(
+        {Paper.canonical_paper_id:None,Paper.status:'CATALOG_ONLY'},synchronize_session=False)
+    Paper.query.filter(Paper.id.in_(papers)).update({Paper.canonical_paper_id:None},synchronize_session=False)
+    Paper.query.filter(Paper.id.in_(papers)).delete(synchronize_session=False)
+    if ingestion_batches:
+        IngestionBatch.query.filter(IngestionBatch.id.in_(ingestion_batches),~IngestionBatch.id.in_(db.session.query(IngestionFile.batch_id))).delete(synchronize_session=False)
+    if solution_batches:
+        SolutionBatch.query.filter(SolutionBatch.id.in_(solution_batches),~SolutionBatch.id.in_(db.session.query(SolutionJob.batch_id))).delete(synchronize_session=False)
+    db.session.add(ImportRun(report={'mode':'paper_delete','scope':scope_label,'requested_by':user_id,'paper_ids':papers[:500],
+                                     'before':preview['counts'],'created_at':time.time()}))
+    db.session.commit();invalidate()
+    return {'deleted':len(papers),'before':preview['counts']}

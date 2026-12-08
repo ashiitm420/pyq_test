@@ -95,3 +95,22 @@ def test_upload_pyq_accepts_session(app,client):
                       'file':(io.BytesIO(b'%PDF-1.4'),'ai.pdf')},content_type='multipart/form-data')
     assert r.status_code==202
     assert Paper.query.filter_by(name='AI ET').one().session=='AN'
+
+
+def test_run_ingestion_now_processes_one_queued_upload(app,client):
+    from unittest import mock
+    from backend.models import IngestionBatch,IngestionFile
+    ai,ct,sep,may=seed();h=login(client,True)
+    p=Paper.query.filter_by(name='Quiz 1 ').first() or Paper.query.first()
+    b=IngestionBatch(user_id=1);db.session.add(b);db.session.flush()
+    f=IngestionFile(batch_id=b.id,paper_id=p.id,filename='x.pdf',path='abc.pdf',status='QUEUED');db.session.add(f);db.session.commit()
+    def fake(fid):
+        rec=db.session.get(IngestionFile,fid);rec.status='AVAILABLE';db.session.commit();return True
+    with mock.patch('backend.ingestion.process_one',side_effect=fake) as run:
+        r=client.post(f'/api/admin/ingestion/{f.id}/run',headers=h,json={})
+    assert r.status_code==200 and run.call_count==1
+    assert r.json['file']['status']=='AVAILABLE'
+    with mock.patch('backend.ingestion.process_one') as run:
+        again=client.post(f'/api/admin/ingestion/{f.id}/run',headers=h,json={})
+    assert again.status_code==200 and run.call_count==0
+    assert client.post(f'/api/admin/ingestion/{f.id}/run',json={}).status_code in (400,401,403)

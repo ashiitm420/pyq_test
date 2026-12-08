@@ -40,7 +40,7 @@
 .searchable-select-menu{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:1200;background:#fff;border:1px solid #cfd9e8;border-radius:8px;box-shadow:0 14px 36px #18396924;overflow:hidden}
 .searchable-select-search{display:flex;align-items:center;gap:9px;padding:9px 11px;border-bottom:1px solid #e4e9f1;color:#8191a7;background:#fafcff}
 .searchable-select-search input{width:100%;border:0;outline:0;background:transparent;color:#263b5b;min-width:0}
-.searchable-select-options{max-height:310px;overflow:auto;padding:5px}
+.searchable-select-options{max-height:min(310px,45vh);overflow:auto;overscroll-behavior:contain;padding:5px}
 .searchable-select-option{display:block;width:100%;padding:10px 12px;background:#fff;border:0;border-radius:5px;text-align:left;color:#344966}
 .searchable-select-option:hover,.searchable-select-option.selected{background:#edf4ff;color:#245cc1}
 .searchable-select-empty{padding:16px 12px;margin:0;color:#8795a9;font-size:.84rem}

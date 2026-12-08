@@ -41,7 +41,8 @@ describe('PDF upload form',()=>{it('posts the PDF and metadata and displays real
  mocks.api.mockImplementation(async(path)=>path.startsWith('/courses')?{items:[{id:1,name:'Deep Learning'}]}:path==='/metadata'?{terms:[{id:1,name:'May 2026'}],exams:[{id:1,name:'Quiz 1'}]}:path==='/admin/upload-pyq'?{file:{id:17,status:'QUEUED'},paper:{id:13}}:{file:{id:17,status:'AVAILABLE',effective_status:'AVAILABLE',events:[{stage:'AVAILABLE',message:'Ready'}]},paper:{id:13,question_count:20}});
  const w=mount(Upload);await flushPromises();await w.get('[aria-label="Upload course"]').setValue('1');await w.get('[aria-label="Upload exam type"]').setValue('1');await w.get('[aria-label="Upload term"]').setValue('1');
  const input=w.get('input[type="file"]');Object.defineProperty(input.element,'files',{value:[new File(['%PDF-test'],'real.pdf',{type:'application/pdf'})]});await input.trigger('change');await w.get('form').trigger('submit');await flushPromises();
- const call=mocks.api.mock.calls.find(c=>c[0]==='/admin/upload-pyq');expect(call[1].form.get('course_id')).toBe('1');expect(call[1].form.get('file').name).toBe('real.pdf');expect(w.text()).toContain('Completed ✓');expect(w.get('a').attributes('href')).toBe('/paper/13');w.unmount();
+ const call=mocks.api.mock.calls.find(c=>c[0]==='/admin/upload-pyq');expect(call[1].form.get('course_id')).toBe('1');expect(call[1].form.get('file').name).toBe('real.pdf');expect(w.text()).toContain('Completed ✓');expect(w.get('a').attributes('href')).toBe('/paper/13');
+ expect(mocks.api.mock.calls.some(c=>c[0]==='/admin/ingestion/17/run'&&c[1].method==='POST')).toBe(true);w.unmount();
 })});
 
 describe('student requested improvements',()=>{

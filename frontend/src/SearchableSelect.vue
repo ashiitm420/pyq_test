@@ -12,14 +12,17 @@ const props=defineProps({
   ariaLabel:{type:String,default:'Select option'}
 });
 const emit=defineEmits(['update:modelValue','change']);
-const open=ref(false),query=ref(''),root=ref(null),searchInput=ref(null);
+const open=ref(false),query=ref(''),root=ref(null),searchInput=ref(null),menu=ref(null);
+// Phones: focusing the search box opens the keyboard, which shrinks the screen and
+// pushes the list out of view. There the list opens first; tap the box to type.
+const coarse=()=>typeof window!=='undefined'&&window.matchMedia?.('(pointer: coarse)').matches;
 const selected=computed(()=>props.options.find(o=>String(o[props.valueKey])===String(props.modelValue)));
 const filtered=computed(()=>{
   const q=query.value.trim().toLowerCase();
   if(!q)return props.options;
   return props.options.filter(o=>String(o[props.labelKey]??'').toLowerCase().includes(q));
 });
-async function toggle(){open.value=!open.value;if(open.value){query.value='';await nextTick();searchInput.value?.focus()}}
+async function toggle(){open.value=!open.value;if(open.value){query.value='';await nextTick();if(!coarse())searchInput.value?.focus({preventScroll:true});menu.value?.scrollIntoView?.({block:'nearest',behavior:'smooth'})}}
 function choose(option){emit('update:modelValue',option[props.valueKey]);emit('change',option[props.valueKey]);open.value=false;query.value=''}
 function clear(e){e.stopPropagation();emit('update:modelValue','');emit('change','');query.value=''}
 function outside(e){if(open.value&&!root.value?.contains(e.target))open.value=false}
@@ -40,7 +43,7 @@ onBeforeUnmount(()=>{document.removeEventListener('pointerdown',outside);documen
       <ChevronDown :size="18"/>
     </span>
   </button>
-  <div v-if="open" class="searchable-select-menu">
+  <div v-if="open" ref="menu" class="searchable-select-menu">
     <div class="searchable-select-search">
       <Search :size="16"/>
       <input ref="searchInput" v-model="query" :placeholder="searchPlaceholder" autocomplete="off" aria-label="Search options">

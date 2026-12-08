@@ -520,6 +520,30 @@ def ingestion_detail(id):
 @require_user(True)
 def ingestion():return jsonify(paginate(IngestionFile.query.order_by(IngestionFile.id.desc()),file_json))
 
+@admin.post('/ingestion/<int:id>/run')
+@require_user(True)
+def run_ingestion_now(id):
+    """Free-plan runner: process this one queued upload now, on the web service.
+
+    Same bounded one-paper work as the Catalog Sync web runner; nothing runs
+    unless an admin asks, so idle cost is zero.
+    """
+    from .acquisition import download_one
+    from .ingestion import process_one
+    record=db.get_or_404(IngestionFile,id)
+    target=db.session.get(IngestionFile,record.duplicate_of_id) if record.duplicate_of_id else record
+    if target is None:target=record
+    if target.status in ('FETCHING','PROCESSING') and target.started_at and target.started_at<time.time()-1800:
+        target.status='QUEUED' if target.path else 'FETCH_QUEUED'
+        target.error='Previous on-demand processing request expired; safely resumed.';target.started_at=None
+        db.session.commit()
+    if target.status=='FETCH_QUEUED':download_one(target.id)
+    target=db.session.get(IngestionFile,target.id)
+    if target and target.status=='QUEUED':process_one(target.id)
+    update_batch(record.batch_id)
+    db.session.expire_all()
+    return ingestion_detail(id)
+
 @admin.post('/ingestion/<int:id>/retry')
 @require_user(True)
 def retry(id):

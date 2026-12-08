@@ -65,6 +65,7 @@ def parse_document(layout):
                 raw=re.split(r'(?im)^\s*(?:Correct Answer|Answer Key|Possible Answers?)\s*:',raw)[0]
                 value,assets=clean_assets(source_bold(raw,layout,m.end(),end),layout,o[1]);images.extend(assets)
                 options.append({'key':o[1],'text':value})
+            options=dedupe_options(options,warnings)
             greens=[];reds=[]
             for o in options:
                 indicators=layout['indicators'].get(o['key'],[]);colors={x['kind'] for x in indicators};evidence['answer_indicators'][o['key']]=indicators
@@ -120,6 +121,7 @@ def parse_document(layout):
             stem=re.sub(r'\[\[PAGE_FAILED:\d+\]\]','',stem)
         if marks==0 and re.search(r'(HALL TICKET|ARE YOU SURE|THIS IS QUESTION PAPER)',stem,re.I):state='INSTRUCTION'
         if not stem and not any(not a['option_key'] for a in images):warnings.append('MISSING_STEM');state='EXTRACTION_FAILED'
+        if any(w.startswith('DUPLICATE_OPTION_KEY') for w in warnings):state='EXTRACTION_FAILED'
         if kind in ('MCQ','MSQ','TRUE_FALSE'):
             if len(options)<2:warnings.append('MISSING_OPTIONS');state='EXTRACTION_FAILED'
             if any(not o['text'] and not any(a['option_key']==o['key'] for a in images) for o in options):warnings.append('EMPTY_OPTION');state='EXTRACTION_FAILED'
@@ -131,3 +133,26 @@ def parse_document(layout):
         if any('OCR' in w for w in layout['warnings']):warnings.append('OCR_DERIVED_TEXT')
         questions.append({'number':number,'kind':kind,'text':stem,'options':options,'answers':answers,'marks':marks,'negative_marks':negative,'explanation':None,'source_pages':sorted(source_pages|{a['page'] for a in images}),'images':images,'status':state,'confidence':.9 if not warnings else .65,'warnings':warnings,'evidence':evidence})
     return questions,meta,issues
+
+
+def _option_text_key(text):
+    return re.sub(r'\s+',' ',str(text or '')).strip().casefold()
+
+
+def dedupe_options(options,warnings=None):
+    """Collapse repeated option ids (e.g. a PDF whose text layer is duplicated).
+
+    Identical repeats, or a repeat with empty text, are merged silently. Repeats
+    with different text are kept once and flagged so the question is reviewed
+    instead of crashing the whole paper on the unique (question, key) index.
+    """
+    out=[];index={}
+    for option in options:
+        key=option['key']
+        if key not in index:
+            index[key]=len(out);out.append(dict(option));continue
+        kept=out[index[key]]
+        if not _option_text_key(kept['text']):kept['text']=option['text']
+        elif _option_text_key(option['text']) and _option_text_key(option['text'])!=_option_text_key(kept['text']):
+            if warnings is not None and 'DUPLICATE_OPTION_KEY:'+key not in warnings:warnings.append('DUPLICATE_OPTION_KEY:'+key)
+    return out

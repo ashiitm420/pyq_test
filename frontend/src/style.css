@@ -150,3 +150,9 @@
 [data-theme="dark"] .batch-error{color:#ff9e9e}
 
 @media(min-width:1100px){.exam-type-cards.oppe-home-cards{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* Ad beside the heading on wide screens, so filters and start buttons stay above the fold. */
+.browse-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center}
+.browse-head-ad{width:340px;flex:none}
+.browse-head-ad .browse-ad-spacer.has-creative{margin:0}
+@media(max-width:991px){.browse-head{display:block}}

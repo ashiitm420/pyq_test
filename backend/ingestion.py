@@ -7,7 +7,7 @@ from sqlalchemy import update
 from .models import *
 from .acquisition import event,matching_import
 from .visual_pdf import layout_document
-from .automatic_parser import parse_document,clean_assets
+from .automatic_parser import parse_document,clean_assets,dedupe_options
 from .providers import provider,segment_plain
 from .storage import write_asset,ensure_local,publish,StorageError
 
@@ -180,7 +180,7 @@ def process_file(id):
                     q.marks=item.get('marks');q.negative_marks=item.get('negative_marks');q.explanation=item.get('explanation');q.topic=item.get('topic');q.source_pages=item.get('source_pages') or [1];q.source_page=q.source_pages[0];q.evidence=item.get('evidence',{});q.warnings=item.get('warnings',[]);q.status=item.get('status','EXTRACTION_FAILED');q.confidence=item.get('confidence',.5)
                     # Replace normalized children safely; previous attempts already hold snapshots.
                     q.options=[];db.session.flush()
-                    q.options=[QuestionOption(key=o['key'],text=o['text'],position=n) for n,o in enumerate(item['options'])]
+                    q.options=[QuestionOption(key=o['key'],text=o['text'],position=n) for n,o in enumerate(dedupe_options(item['options']))]
                     new_images=[QuestionImage(path=a['path'],alt='Source diagram or notation',option_key=a.get('option_key'),source_page=a.get('page')) for a in item.get('images',[])]
                     q.images.extend(new_images)
                     db.session.flush();q.evidence={**(q.evidence or {}),'_active_image_ids':[i.id for i in new_images]};new_ids.append(q.id)

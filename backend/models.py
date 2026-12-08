@@ -377,3 +377,14 @@ class CustomExamQuota(db.Model):
 class CustomExamBrowser(db.Model):
     guest_hash = db.Column(db.String(64), primary_key=True)
     started_at = db.Column(db.Float, nullable=False)
+
+class CoverageMark(db.Model):
+    """Admin note that an exam slot did not happen in a term (e.g. course not offered).
+
+    Only slots without any paper need a row, so this table stays tiny.
+    slot: Q1, Q2, FN or AN (End Term sessions).
+    """
+    course_id=db.Column(db.ForeignKey('course.id',ondelete='CASCADE'),primary_key=True)
+    term_id=db.Column(db.ForeignKey('term.id',ondelete='CASCADE'),primary_key=True)
+    slot=db.Column(db.String(4),primary_key=True)
+    created_at=db.Column(db.Float,default=time.time)

@@ -221,6 +221,8 @@ def create_app(config=None):
     try:
         from .admin_api import admin
         app.register_blueprint(admin)
+        from .coverage import coverage
+        app.register_blueprint(coverage)
     except ModuleNotFoundError as e:
         if e.name!='backend.admin_api': raise
     @app.route('/', defaults={'path':''})

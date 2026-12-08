@@ -490,10 +490,13 @@ def upload_pyq():
     if not upload:abort(400,description='Choose a PDF')
     name=(request.form.get('name') or Path(upload.filename or 'Paper').stem).strip()[:300]
     # Repeated upload of the same name/metadata reuses the paper; byte hashes deduplicate content.
+    session_name=(request.form.get('session') or '').strip().upper()
+    if session_name not in ('','FN','AN'):abort(400,description='Session must be FN or AN')
     paper=Paper.query.filter_by(course_id=course.id,exam_type_id=exam.id,term_id=term.id,name=name).first()
     if not paper:
-        paper=Paper(identity=uuid.uuid4().hex,course_id=course.id,exam_type_id=exam.id,term_id=term.id,name=name)
+        paper=Paper(identity=uuid.uuid4().hex,course_id=course.id,exam_type_id=exam.id,term_id=term.id,name=name,session=session_name)
         db.session.add(paper)
+    elif session_name and not paper.session:paper.session=session_name
     batch=IngestionBatch(user_id=g.user.id);db.session.add(batch);db.session.flush()
     record=store_upload(upload,paper,batch)
     update_batch(batch.id)

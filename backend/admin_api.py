@@ -293,7 +293,8 @@ def process_campaign_group():
     from .library_campaign import _campaign as campaign,group_papers
     from .acquisition import queue_catalog
     payload=body();overview=campaign(payload.get('level')); current=overview.get('current')
-    if not current:abort(409,description='The catalog campaign is already complete.')
+    if not current and not (payload.get('stage') and payload.get('term_id')):abort(409,description='The catalog campaign is already complete.')
+    current=current or {}
     stage=str(payload.get('stage') or current['stage'])
     try:term_id=int(payload.get('term_id') or current['term_id']);limit=int(payload.get('limit',20))
     except (TypeError,ValueError):abort(400,description='Invalid campaign batch request')
@@ -302,7 +303,17 @@ def process_campaign_group():
     if target is None:abort(400,description='Unknown campaign term or assessment.')
     papers=group_papers(stage,term_id,'pending',payload.get('level'))
     ids=[p.id for p in papers[:limit]]
-    if not ids:return jsonify(batch_id=None,queued=0,current=target,note='No pending papers in the selected target.'),200
+    if not ids:
+        # Nothing new to queue: resume papers left queued by an interrupted web runner
+        # (browser closed or page changed mid-batch) instead of leaving them stuck.
+        queued=[p.id for p in group_papers(stage,term_id,'queued',payload.get('level'))]
+        if queued:
+            latest=(IngestionFile.query.filter(IngestionFile.paper_id.in_(queued))
+                    .order_by(IngestionFile.id.desc()).first())
+            if latest:
+                waiting=IngestionFile.query.filter_by(batch_id=latest.batch_id).filter(IngestionFile.status.in_(['FETCH_QUEUED','QUEUED','FETCHING','PROCESSING'])).count()
+                return jsonify(batch_id=latest.batch_id,queued=waiting,resumed=True,current=target),200
+        return jsonify(batch_id=None,queued=0,current=target,note='No pending papers in the selected target.'),200
     batch,count=queue_catalog(g.user.id,retry=False,limit=limit,paper_ids=ids)
     return jsonify(batch_id=batch,queued=count,current=target),202
 
@@ -311,7 +322,8 @@ def process_campaign_group():
 def retry_campaign_failed():
     from .library_campaign import _campaign as campaign,group_papers
     from .acquisition import queue_catalog
-    payload=body();current=campaign(payload.get('level')).get('retry_target')
+    payload=body();overview=campaign(payload.get('level'))
+    current=next((g for g in overview['groups'] if g['stage']==str(payload.get('stage')) and str(g['term_id'])==str(payload.get('term_id'))),None) if payload.get('stage') and payload.get('term_id') else overview.get('retry_target')
     if not current:abort(409,description='There are no failed campaign papers to retry.')
     try:limit=int(payload.get('limit',20))
     except (TypeError,ValueError):abort(400,description='Invalid retry limit')

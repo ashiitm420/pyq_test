@@ -260,3 +260,22 @@ def test_campaign_cache_uses_slim_queries_and_invalidates_on_processing_change(a
         assert updated['failed']==1 and updated['queued']==0
         assert client.get('/api/admin/catalog/campaign?level=Degree',headers=h).json['total']==0
     finally:event.remove(db.engine,'before_cursor_execute',capture)
+
+
+def test_campaign_resumes_stuck_queue_and_retries_selected_term(app,client):
+    h=login(client,True);post_xlsx(client,'/api/admin/catalog/refresh',h,workbook())
+    campaign=client.get('/api/admin/catalog/campaign',headers=h).json
+    target=next(g for g in campaign['groups'] if g['label']=='Quiz 2')
+    body={'stage':target['stage'],'term_id':target['term_id'],'limit':20}
+    first=client.post('/api/admin/catalog/campaign/process',headers=h,json=body)
+    assert first.status_code==202 and first.json['queued']==1
+    # Browser left mid-batch: the paper stays queued and nothing is pending any more.
+    row=next(g for g in client.get('/api/admin/catalog/campaign',headers=h).json['groups'] if g['label']=='Quiz 2')
+    assert row['pending']==0 and row['queued']==1
+    resumed=client.post('/api/admin/catalog/campaign/process',headers=h,json=body)
+    assert resumed.status_code==200 and resumed.json['resumed'] and resumed.json['batch_id']==first.json['batch_id'] and resumed.json['queued']==1
+    assert IngestionFile.query.count()==1
+    f=IngestionFile.query.one();f.status='EXTRACTION_FAILED';db.session.commit()
+    retry=client.post('/api/admin/catalog/campaign/retry-failed',headers=h,json=body)
+    assert retry.status_code==202 and retry.json['queued']==1
+    assert db.session.get(Paper,retry.json and f.paper_id).exam_type.name=='Quiz 2'

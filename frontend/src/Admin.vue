@@ -134,7 +134,7 @@ async function refreshMasterCatalog(){
 }
 async function processCampaign(retry=false,selected=null){
  const target=selected||(retry?campaign.value?.retry_target:campaign.value?.current);if(!target)return;
- await run(async()=>{const endpoint=retry?'/admin/catalog/campaign/retry-failed':'/admin/catalog/campaign/process';const d=await api(endpoint,{method:'POST',body:{stage:target.stage,term_id:target.term_id,limit:20,level:catalogLevel.value}});notice.value=d.queued?`Batch #${d.batch_id}: ${d.queued} papers queued for ${target.label} · ${target.term}.`:(d.note||'Nothing to queue.');syncBatch.value=d.batch_id?{id:d.batch_id,total:d.queued,completed:0,failed:0,active:0,queued:d.queued,percent:0,done:false,items:[]}:null;await loadCampaign();if(syncBatch.value){await refreshSyncBatch();if(!syncBatch.value.done)await runWebBatch()}})
+ await run(async()=>{const endpoint=retry?'/admin/catalog/campaign/retry-failed':'/admin/catalog/campaign/process';const d=await api(endpoint,{method:'POST',body:{stage:target.stage,term_id:target.term_id,limit:20,level:catalogLevel.value}});notice.value=d.resumed?`Resuming batch #${d.batch_id}: ${d.queued} queued papers for ${target.label} · ${target.term}.`:d.queued?`Batch #${d.batch_id}: ${d.queued} papers queued for ${target.label} · ${target.term}.`:(d.note||'Nothing to queue.');syncBatch.value=d.batch_id?{id:d.batch_id,total:d.queued,completed:0,failed:0,active:0,queued:d.queued,percent:0,done:false,items:[]}:null;await loadCampaign();if(syncBatch.value){await refreshSyncBatch();if(!syncBatch.value.done)await runWebBatch()}})
 }
 async function resetLibrary(){
  if(resetPhrase.value!=='RESET PYQ LIBRARY')return;
@@ -265,8 +265,8 @@ async function toggleQuestion(q){await run(async()=>{const d=await api('/admin/q
  <div class="campaign-roadmap">
   <div v-for="g in campaign.groups" class="campaign-row" :class="{current:campaign.current&&g.stage===campaign.current.stage&&g.term_id===campaign.current.term_id,complete:g.complete}">
    <div><strong>{{g.label}}</strong><span>{{g.term}}</span></div>
-   <div class="campaign-row-progress"><div class="batch-progress-track"><div class="batch-progress-fill" :style="{width:g.percent+'%'}"></div></div><small>{{g.available}}/{{g.total}} ready · {{g.pending}} pending<span v-if="g.failed"> · {{g.failed}} failed</span></small></div>
-   <div class="campaign-term-actions"><strong>{{g.percent}}%</strong><button class="btn btn-outline-primary btn-sm" :disabled="busy||webRunnerActive||g.pending===0" @click="processCampaign(false,g)" :aria-label="'Process up to 20 papers: '+g.label+' · '+g.term">Process 20</button></div>
+   <div class="campaign-row-progress"><div class="batch-progress-track"><div class="batch-progress-fill" :style="{width:g.percent+'%'}"></div></div><small>{{g.available}}/{{g.total}} ready · {{g.pending}} pending<span v-if="g.queued"> · {{g.queued}} queued</span><span v-if="g.failed"> · {{g.failed}} failed</span></small></div>
+   <div class="campaign-term-actions"><strong>{{g.percent}}%</strong><button class="btn btn-outline-primary btn-sm" :disabled="busy||webRunnerActive||(g.pending===0&&!g.queued)" @click="processCampaign(false,g)" :aria-label="(g.pending?'Process up to 20 papers: ':'Resume queued papers: ')+g.label+' · '+g.term">{{g.pending||!g.queued?'Process 20':'Resume '+g.queued}}</button><button v-if="g.failed" class="btn btn-light btn-sm" :disabled="busy||webRunnerActive" @click="processCampaign(true,g)" :aria-label="'Retry failed papers: '+g.label+' · '+g.term">Retry {{g.failed}} failed</button></div>
   </div>
  </div>
 </section>

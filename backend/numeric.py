@@ -14,6 +14,16 @@ def number(value):
 
 def parse_numeric_key(raw):
     raw=raw.strip();s=raw.replace('−','-').replace('–','-')
+    # Portal exports join accepted answers with <sa_ans_sep>. Two close values
+    # (e.g. 0.79 and 0.81 for "correct to one decimal place") are the ends of an
+    # accepted range; anything else is a list of exact accepted values.
+    if re.search(r'<\s*sa_ans_sep\s*>',s,re.I):
+        parts=[p.strip() for p in re.split(r'<\s*sa_ans_sep\s*>',s,flags=re.I) if p.strip()]
+        if not parts or any(not re.fullmatch(NUM,p) for p in parts):raise ValueError('Unrecognized explicit numeric key')
+        values=[number(p) for p in parts]
+        if len(parts)==2 and values[0]<values[1] and (values[1]-values[0])<=Decimal('0.1')*max(abs(values[0]),abs(values[1])):
+            return {'kind':'range','raw':raw,'lower':parts[0],'upper':parts[1],'inclusive':True}
+        return {'kind':'values','raw':raw,'values':parts}
     # Explicit inclusive range; signs remain part of individual numbers.
     m=re.fullmatch(r'\s*\[?\s*('+NUM+r')\s*(?:to|:|through|(?<=\d)\s+-\s+)\s*('+NUM+r')\s*\]?\s*',s,re.I)
     if m:

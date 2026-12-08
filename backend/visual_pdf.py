@@ -41,29 +41,29 @@ def layout_document(doc,asset_dir,sha,ocr=True):
     texts=[];assets={};indicators={};warnings=[];page_ranges=[];offset=0;bold_ranges=[]
     for pn,page in enumerate(doc,1):
         try:
-            data=page.get_text('dict');lines=[];images=[];ids=[]
+            data=page.get_text('dict');lines=[];images=[];ids=[];id_lines=[]
             for block in data['blocks']:
                 if block['type']==1:images.append(block);continue
                 for line in block.get('lines',[]):
-                    items=[]
+                    items=[];line_ref={'bbox':fitz.Rect(line['bbox']),'items':items}
                     for span in line['spans']:
                         text=span['text'];bbox=fitz.Rect(span['bbox'])
                         if span['flags']&1 and text.strip():text=r'\(^{'+text+r'}\)'
                         items.append((bbox.x0,text,bbox.x1,bool(span['flags']&16 or re.search(r'(?:bold|demi|semibold|black)',span.get('font',''),re.I))))
                         key=re.match(r'\s*(\d{7,})\.\s*',text)
                         if key:
-                            ids.append((key[1],bbox))
+                            ids.append((key[1],bbox));id_lines.append(line_ref)
                             kind=color_kind(span['color'])
                             if kind:indicators.setdefault(key[1],[]).append({'kind':kind,'method':'pdf_text_color','color':hex(span['color']),'page':pn})
-                    lines.append({'bbox':fitz.Rect(line['bbox']),'items':items})
+                    lines.append(line_ref)
             # PDF option content may begin above the coloured ID (superscripts or tall images).
             # Bind by the shared visual baseline before linearizing reading order.
-            option_lines={key:next((l for l in lines if any(re.match(r'\s*'+key+r'\.',t) for _,t,*_ in l['items'])),None) for key,_ in ids}
+            # Each id occurrence keeps its own line: a printed "Correct Answer :" block repeats
+            # option ids, and its content must not be merged into the option itself.
             for line in list(lines):
                 rect=line['bbox']
-                near=next((key for key,b in ids if rect.x0>=b.x1 and abs(rect.y1-b.y1)<3),None)
-                target=option_lines.get(near)
-                if target is not None and line is not target:
+                target=next((id_lines[n] for n,(key,b) in enumerate(ids) if rect.x0>=b.x1 and abs(rect.y1-b.y1)<3),None)
+                if target is not None and line is not target and line in lines and target in lines:
                     target['items'].extend(line['items']);lines.remove(line)
             # Join fragments on the same visual baseline before inserting inline notation.
             # PDF exporters often split 'text [formula] text' into separate lines.
@@ -74,9 +74,14 @@ def layout_document(doc,asset_dir,sha,ocr=True):
                     target['items'].extend(line['items']);target['bbox']|=line['bbox']
                 else:merged.append(line)
             lines=merged
-            option_lines={key:next((l for l in lines if any(re.match(r'\s*'+key+r'\.',t) for _,t,*_ in l['items'])),None) for key,_ in ids}
+            def line_of(n):
+                # The merged line that now holds id occurrence n.
+                b=ids[n][1]
+                return next((l for l in lines if any(re.match(r'\s*'+ids[n][0]+r'\.',t) for _,t,*_ in l['items']) and abs(l['bbox'].y1-b.y1)<3),None)
             for im in images:
-                rect=fitz.Rect(im['bbox']);near=next(((key,b) for key,b in ids if abs((b.y0+b.y1-rect.y0-rect.y1)/2)<12 and b.x1-4<=rect.x0<=b.x1+25 and rect.width<=20 and rect.height<=20),None)
+                rect=fitz.Rect(im['bbox'])
+                if rect.width<1 or rect.height<1:continue  # zero-area placeholders carry no content
+                near=next(((key,b) for key,b in ids if abs((b.y0+b.y1-rect.y0-rect.y1)/2)<12 and b.x1-4<=rect.x0<=b.x1+25 and rect.width<=20 and rect.height<=20),None)
                 indicator=pixels_kind(im['image']) if near else None
                 if indicator:
                     indicators.setdefault(near[0],[]).append({'kind':indicator,'method':'embedded_indicator_pixels','page':pn});continue
@@ -90,8 +95,19 @@ def layout_document(doc,asset_dir,sha,ocr=True):
                     finally:converted.close()
                 assets[token]={'path':path,'page':pn,'bbox':list(rect),'width':rect.width/11,'height':rect.height/11}
                 marker=' [[IMAGE:'+token+']] '
-                option_target=next((option_lines[key] for key,b in ids if rect.x0>=b.x1 and abs(rect.y1-b.y1)<6),None)
+                option_target=next((line_of(n) for n,(key,b) in enumerate(ids) if rect.x0>=b.x1 and abs(rect.y1-b.y1)<6),None)
+                if option_target is None:
+                    # Tall option content (matrices, fractions) is centred on the option id line,
+                    # so its top sits above the id. Bind it to the id occurrence whose centre it spans.
+                    spans=[(abs((b.y0+b.y1)/2-(rect.y0+rect.y1)/2),n) for n,(key,b) in enumerate(ids)
+                           if rect.x0>=b.x1-2 and rect.y0-1<=(b.y0+b.y1)/2<=rect.y1+1 and rect.height<160]
+                    if spans:option_target=line_of(min(spans)[1])
                 target=option_target or next((line for line in lines if abs((line['bbox'].y0+line['bbox'].y1-rect.y0-rect.y1)/2)<max(5,rect.height*.5) and rect.height<35),None)
+                if target is None and 35<=rect.height<160:
+                    # A tall formula inside a sentence: same visual row, starting within the line's width.
+                    row=[(abs((l['bbox'].y0+l['bbox'].y1)/2-(rect.y0+rect.y1)/2),n) for n,l in enumerate(lines)
+                         if l['items'] and rect.y0<=(l['bbox'].y0+l['bbox'].y1)/2<=rect.y1 and l['bbox'].x0<rect.x0<=l['bbox'].x1+8]
+                    if row:target=lines[min(row)[1]]
                 assets[token]['inline']=target is not None
                 if target:target['items'].append((rect.x0,marker,rect.x1))
                 else:lines.append({'bbox':rect,'items':[(rect.x0,marker,rect.x1)]})

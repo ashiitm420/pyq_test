@@ -2,3 +2,4 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import {c
 test('timer clamps at zero and formats minutes',()=>{assert.equal(clock(-3),'00:00');assert.equal(clock(3661),'61:01');assert.equal(remaining(160,100,70),0);assert.equal(remaining(null,100,3),null)});
 test('answer display retains zero and multiselect',()=>{assert.equal(answerText(0),'0');assert.equal(answerText(['A','B']),'A, B');assert.equal(answerText(null),'Not available')});
 test('review states have distinct accessible labels',()=>{assert.equal(paletteLabel('ANSWERED_AND_MARKED_FOR_REVIEW'),'Answered and marked');assert.equal(paletteLabel('NOT_VISITED'),'Not visited')});
+test('portal answer separators and ranges display readably',()=>{assert.equal(answerText({kind:'range',raw:'0.79<sa_ans_sep>0.81',lower:'0.79',upper:'0.81'}),'0.79 to 0.81 (inclusive)');assert.equal(answerText({kind:'values',raw:'2<sa_ans_sep>-2',values:['2','-2']}),'2 or -2')});

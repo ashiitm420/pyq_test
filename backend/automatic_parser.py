@@ -27,9 +27,27 @@ def clean_assets(text,layout,option_key=None):
 def parse_document(layout):
     text=layout['text'];matches=list(re.finditer(Q_PATTERN,text,re.I));questions=[];issues=[];meta=source_metadata(text)
     groups=[]
-    for g in re.finditer(r'Question Numbers\s*:\s*\((\d+)\s*to\s*(\d+)\).*?Question Label\s*:\s*Comprehension\s*\n(.*?)Sub questions',text,re.S|re.I):groups.append((int(g[1]),int(g[2]),g[3],g.start()))
+    # Official exports end the passage with "Sub questions"; re-rendered exports go
+    # straight to the first "Question Number :" of the group.
+    for g in re.finditer(r'Question Numbers\s*:\s*\((\d+)\s*to\s*(\d+)\).*?Question Label\s*:\s*Comprehension\s*\n(.*?)(?:Sub questions|(?=Question\s+Number\s*:))',text,re.S|re.I):groups.append((int(g[1]),int(g[2]),g[3],g.start()))
+    # Older exports number the comprehension passage itself ("Question Number : 15 …
+    # Comprehension …") without a label or a "(16 to 17)" range. Its sub-questions are
+    # the questions that follow, up to the next passage or the end of the paper.
+    passage_numbers=set();passage_starts=set()
+    unranged=[i for i,m in enumerate(matches)
+              if not re.search(r'Question\s+Label\s*:',text[m.end():matches[i+1].start() if i+1<len(matches) else len(text)],re.I)
+              and re.match(r'\s*Comprehension\b',text[m.end():matches[i+1].start() if i+1<len(matches) else len(text)],re.I)]
+    for n,i in enumerate(unranged):
+        m=matches[i];stop=unranged[n+1] if n+1<len(unranged) else len(matches)
+        if i+1>=stop:continue
+        body_end=matches[i+1].start()
+        passage=re.sub(r'^\s*Comprehension\b[:\s]*','',text[m.end():body_end],flags=re.I)
+        passage=re.split(r'\n\s*(?:Sub-Section Number|Question Id)\s*:',passage)[0]
+        lo,hi=int(matches[i+1][1]),int(matches[stop-1][1])
+        groups.append((lo,hi,passage,m.end()));passage_numbers.add(m[1]);passage_starts.add(m.end())
     for i,m in enumerate(matches):
         end=matches[i+1].start() if i+1<len(matches) else len(text)
+        if m[1] in passage_numbers:continue
         chunk=text[m.end():end];number,qid,kind=m[1],m[2],(m[3] or '').upper();warnings=[];images=[];evidence={'source_question_id':qid,'answer_indicators':{},'method':'tcs_layout'}
         chunk=re.split(r'\n\s*(?:Sub-Section Number|Question Id)\s*:',chunk)[0]
         mark=re.search(r'Correct Marks\s*:\s*([\d.]+)',chunk,re.I)
@@ -56,23 +74,37 @@ def parse_document(layout):
                 stem=passage+'\n\n'+stem;source_pages|={pn for start,stop,pn in layout['pages'] if start<=groupstart<=stop}
                 shared=(passage,groupstart)
                 evidence['shared_passage']=True
+                if groupstart in passage_starts:warnings.append('COMPREHENSION_RANGE_INFERRED')
                 evidence['shared_passage_text']=passage.strip()
                 evidence['subquestion_text']=subquestion
         if len(parts)>1:
-            opts=list(re.finditer(r'(?m)^\s*(\d{7,})\.\s*',parts[1]))
+            # Option ids repeated in a printed "Correct Answer :" block are the key, not more options.
+            option_part=re.split(r'(?im)^\s*(?:Correct Answer|Answer Key|Possible Answers?)\s*:',parts[1],maxsplit=1)[0]
+            opts=list(re.finditer(r'(?m)^\s*(\d{7,})\.\s*',option_part))
+            icons={}
             for n,o in enumerate(opts):
-                raw=parts[1][o.end():opts[n+1].start() if n+1<len(opts) else len(parts[1])]
-                raw=re.split(r'(?im)^\s*(?:Correct Answer|Answer Key|Possible Answers?)\s*:',raw)[0]
+                raw=option_part[o.end():opts[n+1].start() if n+1<len(opts) else len(option_part)]
+                icon=re.match(r'\s*([✔✓✅✖✗✘✕❌])\s*',raw)
+                if icon:
+                    icons[o[1]]='green' if icon[1] in '✔✓✅' else 'red'
+                    raw=raw[icon.end():]
                 value,assets=clean_assets(source_bold(raw,layout,m.end(),end),layout,o[1]);images.extend(assets)
+                value=re.sub(r'^\s*[✔✓✅✖✗✘✕❌]\s*','',value)
                 options.append({'key':o[1],'text':value})
             options=dedupe_options(options,warnings)
             greens=[];reds=[]
             for o in options:
-                indicators=layout['indicators'].get(o['key'],[]);colors={x['kind'] for x in indicators};evidence['answer_indicators'][o['key']]=indicators
+                indicators=list(layout['indicators'].get(o['key'],[]))
+                if o['key'] in icons:indicators.append({'kind':icons[o['key']],'method':'option_icon_text'})
+                colors={x['kind'] for x in indicators};evidence['answer_indicators'][o['key']]=indicators
                 if 'green' in colors and 'red' in colors:warnings.append('CONFLICTING_ANSWER_INDICATOR:'+o['key'])
                 elif 'green' in colors:greens.append(o['key'])
                 elif 'red' in colors:reds.append(o['key'])
             if greens and not any('CONFLICTING' in w for w in warnings):answers=greens;evidence['answer_source']='green_visual_indicator'
+            printed=re.search(r'(?:Correct Answer|Answer Key)\s*:\s*((?:\s*\d{7,}\.?[^\n]*\n?)+)',body,re.I)
+            printed_ids=[k for k in re.findall(r'(?m)^\s*(\d{7,})',printed[1]) if k in {o['key'] for o in options}] if printed else []
+            if answers and printed_ids and set(printed_ids)!=set(answers):
+                warnings.append('CONFLICTING_PRINTED_KEY');answers=None
             # Red-only options never imply the remaining option is correct.
             if not answers:
                 key=re.search(r'(?:Correct Answer|Answer Key)\s*:\s*([\d,; ]+)',body,re.I)
@@ -84,7 +116,7 @@ def parse_document(layout):
             kind='SHORT_TEXT' if alpha else 'NAT'
             key=re.search(r'(?:Possible Answers?|Correct Answer|Answer)\s*:[ \t]*\n?(.*)',body,re.I|re.S)
             if key:
-                raw=key[1].strip();values=[line.strip() for line in raw.splitlines() if line.strip()]
+                raw=key[1].strip();values=[v.strip() for line in raw.splitlines() for v in re.split(r'<\s*sa_ans_sep\s*>',line,flags=re.I) if v.strip()]
                 evidence['raw_answer']=raw
                 if alpha and values and not any('[[IMAGE:' in v for v in values):
                     case=re.search(r'Answers Case Sensitive\s*:\s*(Yes|No)',body,re.I)

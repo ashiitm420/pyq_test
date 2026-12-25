@@ -69,3 +69,27 @@ export function pruneOldInk(store=globalThis.localStorage,now=Date.now()){
 }
 
 export function clearInk(attemptId,store=globalThis.localStorage){try{store?.removeItem(storageKey(attemptId))}catch{}}
+
+// Question ids that carry at least one pen stroke (eraser-only ink does not count).
+export function notedIds(ink){
+ return Object.entries(ink||{}).filter(([,s])=>Array.isArray(s)&&s.some(x=>!x.e&&x.p?.length)).map(([id])=>String(id));
+}
+
+// Width and kind of the area the ink was drawn on (latest stroke wins).
+export function inkFrame(strokes,fallbackWidth=700){
+ for(let i=(strokes||[]).length-1;i>=0;i--){const s=strokes[i];if(s?.sw)return {width:s.sw,kind:s.k==='l'?'l':'c'}}
+ return {width:fallbackWidth,kind:'c'};
+}
+
+// Paint strokes onto a 2D context whose origin is the top-left of the drawing frame.
+export function paintStrokes(ctx,strokes,width,dark=false){
+ for(const s of strokes||[]){
+  if(!s?.p?.length)continue;
+  ctx.save();ctx.globalCompositeOperation=s.e?'destination-out':'source-over';
+  ctx.strokeStyle=resolveColor(s.c,dark);ctx.lineWidth=s.w||2.5;ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.beginPath();
+  s.p.forEach(([x,y],i)=>{const vx=x*width;i?ctx.lineTo(vx,y):ctx.moveTo(vx,y)});
+  if(s.p.length===1){const [x,y]=s.p[0];ctx.lineTo(x*width+0.01,y)}
+  ctx.stroke();ctx.restore();
+ }
+}

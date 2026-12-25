@@ -74,6 +74,12 @@ describe('draw on question',()=>{
   expect(saved()[1]).toBeUndefined();
   w.unmount();
  });
+ it('stores the drawing frame on each stroke and offers a PDF export',async()=>{
+  const w=mount(DrawLayer,{props:{storageKey:'pyq-draw-v1-5',questionId:1,host}});await flushPromises();
+  await stroke(w);expect(saved()[1][0].k).toBe('c');
+  await w.get('[aria-label="Export notes as PDF"]').trigger('click');expect(w.emitted('export')).toHaveLength(1);
+  w.unmount();
+ });
  it('Escape exits draw mode',async()=>{
   const w=mount(DrawLayer,{props:{storageKey:'pyq-draw-v1-5',questionId:1,host}});await flushPromises();
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));expect(w.emitted('close')).toHaveLength(1);w.unmount();

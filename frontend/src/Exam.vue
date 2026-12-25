@@ -10,12 +10,27 @@ import {ref,reactive,onMounted,onUnmounted,computed,nextTick,defineAsyncComponen
 import SavedAISolution from './SavedAISolution.vue';
 const SolutionVisual=defineAsyncComponent(()=>import('./SolutionVisual.vue'));
 import ReportFormat from './ReportFormat.vue';import LoadingState from './LoadingState.vue';
-import {api,go,session} from './api';import {clock,paletteLabel,answerText} from './utils';import MathText from './MathText.vue';import QuestionContent from './QuestionContent.vue';import AnswerValue from './AnswerValue.vue';const ScratchBoard=defineAsyncComponent(()=>import('./ScratchBoard.vue'));const DrawLayer=defineAsyncComponent(()=>import('./DrawLayer.vue'));import {storageKey as drawStorageKey,clearInk} from './drawInk.js';const TcsCalculator=defineAsyncComponent(()=>import('./TcsCalculator.vue'));
+import {api,go,session} from './api';import {clock,paletteLabel,answerText} from './utils';import MathText from './MathText.vue';import QuestionContent from './QuestionContent.vue';import AnswerValue from './AnswerValue.vue';const ScratchBoard=defineAsyncComponent(()=>import('./ScratchBoard.vue'));const DrawLayer=defineAsyncComponent(()=>import('./DrawLayer.vue'));import {storageKey as drawStorageKey,loadInk,notedIds} from './drawInk.js';const TcsCalculator=defineAsyncComponent(()=>import('./TcsCalculator.vue'));
 const props=defineProps({id:Number});const attempt=ref(null),item=ref(null),index=ref(0),value=ref(null),error=ref(''),saving=ref(false),feedback=ref(null),confirm=ref(false),showPalette=ref(false),seconds=ref(null),saved=ref('All responses saved'),pending=ref(null);
 const navigating=ref(false),switching=ref(false),instructions=ref(false),submitting=ref(false),scratchOpen=ref(false),calculatorOpen=ref(false),natInput=ref(null),feedbackPanel=ref(null);
 const reportQuestion=ref(null),reportNotice=ref('');
 const drawOn=ref(false),questionPanel=ref(null),drawKey=drawStorageKey(props.id);
 function toggleDraw(){drawOn.value=!drawOn.value}
+const exportingNotes=ref(false);
+// One request, only when the student asks: the annotated questions as a printable PDF.
+async function exportNotes(){
+ if(exportingNotes.value)return;
+ const ink=loadInk(drawKey);
+ if(!notedIds(ink).length){error.value='Draw on a question first; the PDF contains only the questions you annotated.';return}
+ exportingNotes.value=true;error.value='';
+ try{
+  const [data,{printNotes}]=await Promise.all([api('/attempts/'+props.id+'/questions'),import('./printNotes.js')]);
+  const curId=current.value?.question_id;
+  const items=(data.items||[]).map(i=>({question:i.question,answer:i.question.id===curId?value.value:i.answer,showCorrect:false}));
+  await printNotes({title:displayExamTitle(attempt.value?.title||''),subtitle:'Notes exported during the '+(attempt.value?.mode==='exam'?'exam':'practice session'),items,ink});
+ }catch(e){error.value=e.message||'Could not prepare the PDF.'}
+ finally{exportingNotes.value=false}
+}
 const mobileMedia=window.matchMedia?.('(max-width: 760px)');
 const desktopPaletteHidden=ref(false);
 const isMobile=ref(mobileMedia?.matches??false),mobileTools=ref(false),mobileToolsPanel=ref(null),palettePanel=ref(null),mobileSession=ref(null),fullscreen=ref(Boolean(document.fullscreenElement));
@@ -198,7 +213,7 @@ async function submit(){
   }
   const submitted = await api(`/attempts/${props.id}/submit`,{method:'POST',body:bodyPayload});
   if (!stopped) offerExamSupport(submitted);
-  queued.clear();clearInk(props.id);sessionStorage.removeItem(key);sessionStorage.removeItem(draftKey);sessionStorage.removeItem(visitedKey);insights?.finish();go('/result/'+props.id);
+  queued.clear();sessionStorage.removeItem(key);sessionStorage.removeItem(draftKey);sessionStorage.removeItem(visitedKey);insights?.finish();go('/result/'+props.id);
  }catch(e){error.value=e.message}finally{submitting.value=false;trackPaper()}
 }
 function markNext(){persist({question_id:current.value.question_id,marked:true});if(index.value<attempt.value.palette.length-1)open(index.value+1)}
@@ -263,7 +278,7 @@ onUnmounted(()=>{mobileMedia?.removeEventListener?.('change',mobileBreakpoint);d
   <label v-else>Your answer<textarea class="form-control long-answer" :value="value" @input="editText($event.target.value)" @blur="flushText()" :disabled="navigating" maxlength="20000" rows="9"></textarea><small>Written and code responses remain ungraded. Code is not executed.</small></label>
   <div v-if="attempt.mode==='practice'" class="check-answer-row"><button class="btn btn-outline-primary" @click="checkAnswer" :disabled="checking||submitting"><BusyFeedback v-if="checking" label="Checking…"/><template v-else>Check answer</template></button></div>
   <div ref="feedbackPanel" v-if="feedback&&attempt.mode==='practice'" class="feedback compact-feedback" :class="'feedback-'+feedback.outcome.toLowerCase()" role="status"><span class="feedback-outcome">{{feedback.outcome==='PARTIAL'?'PARTIALLY CORRECT':feedback.outcome}}</span><span v-if="feedback.awarded!==null&&feedback.awarded!==undefined" class="feedback-marks">Marks: {{Number(feedback.awarded.toFixed(2))}} / {{item.question.marks}}</span><div class="feedback-summary"><span>Your answer: <strong>{{compactAnswer(value)}}</strong></span><span aria-hidden="true">·</span><span>Correct: <strong>{{compactAnswer(feedback.answers)}}</strong></span></div><SolutionVisual v-if="practiceCache.get(item.question.id)?.solution?.visual" :paper-id="practiceCache.get(item.question.id).solution.visual.paper_id" :question-id="item.question.id" :steps="practiceCache.get(item.question.id).solution.visual.steps"/><MathText v-if="feedback.explanation" :text="feedback.explanation"/><SavedAISolution :attempt-id="id" :question-id="item.question.id" :saved="practiceCache.get(item.question.id)?.solution" :hide-visual="!!practiceCache.get(item.question.id)?.solution?.visual"/></div>
-</div></div></ComprehensionLayout><div class="save-status" role="status"><Check v-if="!pending" :size="15"/><WifiOff v-else :size="15"/>{{saved}}</div><div v-if="!isMobile" class="question-actions"><button class="btn btn-review" :disabled="submitting" @click="markNext">Mark for review &amp; next</button><button class="btn btn-light" :disabled="submitting" @click="answer(null)">Clear response</button><button class="btn btn-review" :disabled="submitting" @click="persist({question_id:current.question_id,marked:!item.marked})"><Flag :size="16"/>{{item.marked?'Unmark review':'Mark for review'}}</button><div class="spacer"></div><button class="btn btn-light" @click="open(index-1)" :disabled="index===0||submitting"><ChevronLeft :size="17"/>Previous</button><button class="btn btn-primary" @click="open(index+1)" :disabled="index===attempt.palette.length-1||submitting">Save &amp; next<ChevronRight :size="17"/></button><button v-if="desktopPaletteHidden" class="btn btn-outline-primary" :disabled="submitting" @click="confirm=true">Submit {{attempt.mode==='exam'?'exam':'practice'}}</button></div><DrawLayer v-if="drawOn&&questionPanel" :storage-key="drawKey" :question-id="current.question_id" :host="questionPanel" @close="drawOn=false"/></section>
+</div></div></ComprehensionLayout><div class="save-status" role="status"><Check v-if="!pending" :size="15"/><WifiOff v-else :size="15"/>{{saved}}</div><div v-if="!isMobile" class="question-actions"><button class="btn btn-review" :disabled="submitting" @click="markNext">Mark for review &amp; next</button><button class="btn btn-light" :disabled="submitting" @click="answer(null)">Clear response</button><button class="btn btn-review" :disabled="submitting" @click="persist({question_id:current.question_id,marked:!item.marked})"><Flag :size="16"/>{{item.marked?'Unmark review':'Mark for review'}}</button><div class="spacer"></div><button class="btn btn-light" @click="open(index-1)" :disabled="index===0||submitting"><ChevronLeft :size="17"/>Previous</button><button class="btn btn-primary" @click="open(index+1)" :disabled="index===attempt.palette.length-1||submitting">Save &amp; next<ChevronRight :size="17"/></button><button v-if="desktopPaletteHidden" class="btn btn-outline-primary" :disabled="submitting" @click="confirm=true">Submit {{attempt.mode==='exam'?'exam':'practice'}}</button></div><DrawLayer v-if="drawOn&&questionPanel" :storage-key="drawKey" :question-id="current.question_id" :host="questionPanel" @close="drawOn=false" @export="exportNotes"/></section>
 <button v-if="!isMobile" type="button" class="desktop-palette-toggle" aria-controls="exam-question-palette" :aria-expanded="!desktopPaletteHidden" :aria-label="desktopPaletteHidden?'Show question palette':'Hide question palette'" :title="desktopPaletteHidden?'Show question palette':'Hide question palette'" @click="desktopPaletteHidden=!desktopPaletteHidden">
   <ChevronLeft v-if="desktopPaletteHidden" :size="20" :stroke-width="3.5" aria-hidden="true"/><ChevronRight v-else :size="20" :stroke-width="3.5" aria-hidden="true"/>
 </button>

@@ -2,10 +2,10 @@
 // Draw directly on the question. Mounted only while draw mode is on, so it costs
 // nothing for anyone who never opens it. Ink is stored per question in this browser.
 import {ref,onMounted,onUnmounted,watch,nextTick} from 'vue';
-import {X,Undo2,Eraser,Trash2} from 'lucide-vue-next';
+import {X,Undo2,Eraser,Trash2,FileDown} from 'lucide-vue-next';
 import {PEN_COLORS,LASER_FADE_MS,resolveColor,laserAlpha,shouldAdd,round,loadInk,saveInk,pruneOldInk} from './drawInk.js';
 const props=defineProps({storageKey:{type:String,required:true},questionId:{type:[Number,String],required:true},host:{type:Object,default:null}});
-const emit=defineEmits(['close']);
+const emit=defineEmits(['close','export']);
 const canvas=ref(null),box=ref({top:0,left:0,width:0,height:0}),color=ref('ink'),mode=ref('pen'),notice=ref('');
 const ink=loadInk(props.storageKey);const undoStack=new Map();
 let ctx=null,target=null,scroller=null,ro=null,cur=null,lasers=[],raf=0,paintQueued=false,saveTimer=0,pan=null,dpr=1;
@@ -106,6 +106,8 @@ function up(e){
  const done=cur;cur=null;
  if(done.laser){done.end=performance.now();kickLaser();return}
  const {laser,end,...clean}=done;
+ // Remember the frame the ink was drawn in, so the PDF can lay the question out the same way.
+ clean.sw=Math.round((scroller||canvas.value).getBoundingClientRect().width)||undefined;clean.k=scroller?.classList.contains('question-content')?'c':'l';
  strokes().push(round(clean));stack().push({type:'add'});
  queuePaint();scheduleSave();
 }
@@ -155,6 +157,7 @@ defineExpose({undo,clearQuestion,pickColor,toggleMode,save,ink});
    <button type="button" class="draw-tool" :class="{selected:mode==='eraser'}" :aria-pressed="mode==='eraser'" aria-label="Eraser" title="Eraser" @click="toggleMode('eraser')"><Eraser :size="16"/></button>
    <button type="button" class="draw-tool" aria-label="Undo" title="Undo" @click="undo"><Undo2 :size="16"/></button>
    <button type="button" class="draw-tool" aria-label="Clear this question" title="Clear this question" @click="clearQuestion"><Trash2 :size="16"/></button>
+   <button type="button" class="draw-tool" aria-label="Export notes as PDF" title="Export annotated questions as PDF" @click="save();emit('export')"><FileDown :size="16"/><span class="draw-tool-text">PDF</span></button>
    <button type="button" class="draw-tool" aria-label="Exit draw mode" title="Exit draw (Esc)" @click="emit('close')"><X :size="16"/></button>
   </div>
   <p v-if="notice" class="draw-notice" role="status">{{notice}}</p>
@@ -172,6 +175,7 @@ defineExpose({undo,clearQuestion,pickColor,toggleMode,save,ink});
 .draw-swatch{width:16px;height:16px;border-radius:50%;display:block;border:1px solid #0002}
 .draw-swatch-ink{background:#172943}
 .draw-laser-dot{width:10px;height:10px;border-radius:50%;background:#ff2020;box-shadow:0 0 6px #ff2020}
+.draw-tool-text{font-size:12px}
 .draw-sep{width:1px;height:22px;background:#d3dbe7;margin:0 2px}
 .draw-notice{position:absolute;left:8px;bottom:8px;margin:0;background:#fff7e6;color:#7a5b16;border:1px solid #f0dfb8;border-radius:6px;padding:6px 10px;font-size:12px;pointer-events:auto}
 .exam-tool-button.draw-active{background:#e3edfb;border-color:#5187bc;color:#1d4f8f}

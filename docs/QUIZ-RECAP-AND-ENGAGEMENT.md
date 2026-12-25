@@ -4,15 +4,22 @@ The homepage recap replaces the unused homepage course pager below catalog total
 
 ## Snapshot
 
-`frontend/src/quizRecap.js` holds the 6 Dec database-derived snapshot: 5,373 starts, 1,389 completions, 447 distinct papers, 993 distinct browser identities. Window: 11 Oct through 5 Dec 2026 IST, across exam types. These are recorded platform counts, not Quiz-1-only attempts or verified students. Starts include repeats. Completions exclude submissions after midnight on 6 Dec IST. (Previous snapshot, 16 Nov: 2,357 / 580 / 228 / 580.) The card shows each value rounded down to the hundred: 900+ reach, 5,300+ starts, 1,300+ completed, 400+ papers.
+`frontend/src/quizRecap.js` holds the 25 Dec database-derived snapshot: 5,941 starts, 1,462 completions, 627 distinct papers, 1,043 distinct browser identities, 58 courses, 1,189 practice hours (completed sessions, each capped at 3 h), 22,885 questions attempted, 26,482 AVAILABLE questions, and the top 5 courses by sessions. Window: 11 Oct through 24 Dec 2026 IST.
 
-No runtime fetching, aggregation or polling. For the next refresh, run this once with the new cutoff (query below shows the 6 Dec one), then update the values and date labels together:
+No runtime fetching, aggregation or polling. For the next refresh, run this once with the new cutoff (query below shows the 25 Dec one), then update the values and date labels together:
 
 ```sql
-SELECT min(start_day) AS first_recorded_day, count(*) AS starts,
- count(completed_at) FILTER (WHERE completed_at < extract(epoch FROM timestamptz '2026-12-06 00:00:00+05:30')) AS completed,
- count(DISTINCT browser_key) AS browsers, count(DISTINCT paper_key) AS papers
-FROM analytics_event WHERE start_day <= '2026-12-05';
+SELECT min(start_day) AS first_day, count(*) AS starts,
+ count(completed_at) FILTER (WHERE completed_at < extract(epoch FROM timestamptz '2026-12-25 00:00:00+05:30')) AS completed,
+ count(DISTINCT browser_key) AS browsers, count(DISTINCT paper_key) AS papers, count(DISTINCT course_key) AS courses,
+ round(sum(LEAST(completed_at - started_at, 10800)) FILTER (WHERE completed_at > started_at AND completed_at < extract(epoch FROM timestamptz '2026-12-25 00:00:00+05:30')) / 3600) AS hours
+FROM analytics_event WHERE start_day <= '2026-12-24';
+
+SELECT (SELECT sum(correct + partial + incorrect) FROM analytics_question_day WHERE day <= '2026-12-24') AS answered,
+ (SELECT count(*) FROM question WHERE status = 'AVAILABLE') AS bank;
+
+SELECT course_name, count(*) AS sessions FROM analytics_event WHERE start_day <= '2026-12-24'
+GROUP BY course_name ORDER BY sessions DESC LIMIT 5;
 ```
 
 ## Prompts
@@ -35,4 +42,4 @@ Additive migration `8b33dd001011` adds one nullable indexed receipt column and a
 
 Keep only the topbar highlighted Notes link; remove the duplicate sidebar button and exam-row Notes card. Put lazy Support checkout buttons beside the homepage heading and result heading, retaining footer/result support access. The result heading always offers Give Feedback, including practice/custom results where automatic prompts are deliberately ineligible. Hearts use an unboxed, compact red outline/filled icon with count at each review card’s bottom-right.
 
-The recap is platform-wide “MauryaHub in numbers”, no Quiz-1 label. Display conservative rounded-down milestones: 900+ estimated learner reach (browser-based), 5,300+ starts, 1,300+ completed tests and 400+ papers (6 Dec snapshot). Do not claim more than the latest snapshot supports (6 Dec: 5,300+ starts). A single 850 ms count-up begins when visible, honors reduced motion and disconnects its observer/cancels its frame on unmount. The track is decorative animation, not a fabricated historical trend. No extra API calls or live count inflation.
+The recap is platform-wide “MauryaHub in numbers”, no Quiz-1 label. Display conservative rounded-down milestones (`floorFigure`: hundreds at 100+, tens below): 1,000+ learner reach (browser-based), 5,900+ starts, 1,400+ completed tests, 600+ papers, 1,100+ hours, 22,800+ questions attempted, 50+ courses, 26,400+ questions in the bank, plus a top-5 courses list. No runtime request.

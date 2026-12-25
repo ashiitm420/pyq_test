@@ -82,11 +82,12 @@ it('skips the support popup on practice results and direct result visits', async
 
 it('renders real snapshot numbers and no live request', () => {
   const w = mount(QuizRecap);
-  expect(w.text()).toContain('5,300');
-  expect(w.text()).toContain('1,300');
-  expect(w.text()).toContain('900');
-  expect(w.text()).toContain('400');
-  expect(w.text()).toContain('5 Dec 2026');
+  for (const n of ['1,000','5,900','1,400','600','1,100','22,800','50','26,400']) expect(w.text()).toContain(n);
+  for (const label of ['Hours practised','Questions attempted','Courses covered','Questions in the bank','Most practised courses']) expect(w.text()).toContain(label);
+  expect(w.findAll('.recap-courses li')).toHaveLength(5);
+  expect(w.find('.recap-courses li').text()).toContain('AI: Search Methods for Problem Solving');
+  expect(w.find('.recap-courses li').text()).toContain('800+ sessions');
+  expect(w.text()).toContain('24 Dec 2026');
   expect(w.text()).toContain('Reach estimated from participating browsers');
   expect(w.text()).not.toContain('QUIZ 1');
   expect(api).not.toHaveBeenCalled();

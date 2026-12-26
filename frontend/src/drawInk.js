@@ -93,3 +93,14 @@ export function paintStrokes(ctx,strokes,width,dark=false){
   ctx.stroke();ctx.restore();
  }
 }
+
+// One 16:9 landscape slide per question (297 x 167 mm, 6 mm padding) in CSS px.
+export const SLIDE={width:1122,height:631,pad:23};
+const MIN_ZOOM=0.6,MAX_ZOOM=1.5;
+// Scale a question (laid out at the width it was drawn on) to fit inside its slide.
+// Only a question too tall even at MIN_ZOOM continues onto the next page.
+export function slideZoom(width,height){
+ const innerW=SLIDE.width-2*SLIDE.pad,innerH=SLIDE.height-2*SLIDE.pad;
+ const fit=Math.min(innerW/Math.max(1,width),innerH/Math.max(1,height),MAX_ZOOM);
+ return {zoom:Math.max(MIN_ZOOM,Math.round(fit*1000)/1000),tall:fit<MIN_ZOOM};
+}

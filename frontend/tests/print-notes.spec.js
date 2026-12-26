@@ -25,18 +25,19 @@ describe('notes PDF',()=>{
   HTMLCanvasElement.prototype.toDataURL=()=>'data:image/png;base64,AAAA';
   vi.stubGlobal('requestAnimationFrame',cb=>setTimeout(cb,0));
   const w=mount(PrintNotes,{props:{title:'Paper',subtitle:'Score 2 / 4',items:[{...q(1),outcome:'INCORRECT',showCorrect:true}],ink}});
-  await new Promise(r=>setTimeout(r,20));await flushPromises();
+  for(let n=0;n<150&&!w.emitted('ready');n++){await new Promise(r=>setTimeout(r,10));await flushPromises()}
   expect(w.text()).toContain('Question 1');expect(w.text()).toContain('Alpha');
   expect(w.find('.pn-foot').text()).toBe('Your answer: A · Correct: B');
   expect(w.find('.pn-ink').attributes('src')).toContain('data:image/png');
   expect(w.find('.pn-q').attributes('style')).toContain('width: 900px');
+  expect(w.findAll('.pn-slide')).toHaveLength(1);expect(w.find('.pn-paper').text()).toBe('Paper · Score 2 / 4 · 1/1');
   expect(w.emitted('ready')).toHaveLength(1);
   vi.unstubAllGlobals();
  });
  it('hides correct answers in a mid-attempt export',async()=>{
   vi.stubGlobal('requestAnimationFrame',cb=>setTimeout(cb,0));
   const w=mount(PrintNotes,{props:{items:[{...q(1),showCorrect:false}],ink}});
-  await new Promise(r=>setTimeout(r,20));await flushPromises();
+  for(let n=0;n<150&&!w.emitted('ready');n++){await new Promise(r=>setTimeout(r,10));await flushPromises()}
   expect(w.text()).not.toContain('Correct:');
   vi.unstubAllGlobals();
  });

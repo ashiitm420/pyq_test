@@ -47,3 +47,12 @@ test('ink older than a week is pruned; other keys are untouched',()=>{
  assert.ok(s.getItem('pyq-draw-v1-2'));
  assert.equal(s.getItem('pyq-theme'),'dark');
 });
+import {slideZoom,SLIDE} from '../src/drawInk.js';
+test('a question is scaled to fit one 16:9 slide, within 60%–150%',()=>{
+ assert.equal(SLIDE.width/SLIDE.height>1.77&&SLIDE.width/SLIDE.height<1.78,true);
+ assert.deepEqual(slideZoom(1076,400),{zoom:1,tall:false});           // same width as the slide: unchanged
+ assert.deepEqual(slideZoom(1076,1170),{zoom:0.6,tall:true});        // too tall: 60% floor, continues on next page
+ assert.equal(slideZoom(1076,700).zoom,0.836);                         // tall-ish: shrinks to fit height
+ assert.equal(slideZoom(390,300).zoom,1.5);                            // phone width: enlarged, capped
+ assert.equal(slideZoom(1400,300).zoom,0.769);                         // wide monitor: shrinks to fit width
+});

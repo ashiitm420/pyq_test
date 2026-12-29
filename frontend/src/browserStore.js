@@ -1,6 +1,9 @@
 const PROGRESS='pyq-browser-progress-v1',BOOKMARKS='pyq-browser-bookmarks-v1';
 function read(key){try{const value=JSON.parse(localStorage.getItem(key)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return {}}}
-function write(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch{throw new Error('Your browser could not save progress or bookmarks. Allow site storage to keep them after closing this page.')}}
+import {setWithRoom} from './storageJanitor.js';
+// Old scratch pads and drawings are cleared first if storage is full; only a real
+// block (private mode, storage turned off) reaches the warning.
+function write(key,value){let ok=false;try{ok=setWithRoom(key,JSON.stringify(value))}catch{}if(!ok)throw new Error('Your browser could not save progress or bookmarks. Allow site storage to keep them after closing this page.')}
 export function paperProgress(id){return read(PROGRESS)[String(id)]||null}
 export function progressRows(){return Object.values(read(PROGRESS)).sort((a,b)=>b.last_attempted_at-a.last_attempted_at)}
 export function saveResult(attempt){

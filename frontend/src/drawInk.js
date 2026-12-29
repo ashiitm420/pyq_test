@@ -1,5 +1,6 @@
 // Pure helpers for the on-question draw layer. Ink lives only in this browser:
 // no API calls, no server storage. Strokes are kept per question id.
+import {setWithRoom} from './storageJanitor.js';
 export const LASER_FADE_MS=3000;
 export const PEN_COLORS=[
  {id:'ink',label:'Dark pen'},
@@ -51,6 +52,7 @@ export function saveInk(key,ink,store=globalThis.localStorage,now=Date.now()){
   if(!Object.keys(q).length){store?.removeItem(key);return true}
   const text=JSON.stringify({v:1,t:now,q});
   if(text.length>MAX_BYTES)return false;
+  if(store===globalThis.localStorage)return setWithRoom(key,text,store);
   store?.setItem(key,text);return true;
  }catch{return false}
 }

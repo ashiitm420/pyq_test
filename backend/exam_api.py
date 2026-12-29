@@ -258,6 +258,23 @@ def abandon(id):
         db.session.delete(a);db.session.commit()
     return jsonify({'ok':True})
 
+@exams.get('/attempts/<int:id>/paper')
+@limiter.limit('30/minute',key_func=ip_key)
+def attempt_paper(id):
+    """Which public paper an attempt link belongs to. Lets a shared or expired
+    /attempt/<id> link open that paper instead of a dead end. Reveals only a
+    public paper id: never answers, scores or the owner."""
+    paper_id=db.session.query(Attempt.paper_id).filter(Attempt.id==id).scalar()
+    paper=None
+    if paper_id:paper=visible_papers(Paper.query).filter(Paper.id==paper_id).first()
+    if paper is None:
+        # Expired attempts are deleted; the anonymous ledger keeps which paper they used.
+        key=db.session.query(AnalyticsEvent.paper_key).filter(AnalyticsEvent.key.like(f'{id}:%')).limit(1).scalar()
+        if key:paper=visible_papers(Paper.query).filter(Paper.identity==key).first()
+    if paper is None:abort(404,description='This link is no longer available.')
+    if paper.canonical_paper_id:paper=visible_papers(Paper.query).filter(Paper.id==paper.canonical_paper_id).first() or paper
+    return jsonify(paper_id=paper.id,name=paper.name)
+
 @exams.get('/attempts/<int:id>')
 @require_visitor
 def attempt(id):
@@ -341,8 +358,20 @@ def answer(id):
     # Serialize the whole flush against submission with one parent-version bump
     # and one commit rather than one transaction per response.
     a.version+=1
+    # Untimed sessions stay alive while they are being used: the attempt row is
+    # already written above, so sliding the expiry costs no extra query.
+    if a.deadline is None and a.expires_at-saved_at<ACTIVE_TTL_SECONDS/2:a.expires_at=saved_at+ACTIVE_TTL_SECONDS
     db.session.commit()
     return jsonify(items=results) if batched else jsonify({k:v for k,v in results[0].items() if k!='question_id'})
+
+@exams.post('/attempts/<int:id>/pause')
+@require_visitor
+def pause(id):
+    """Sent (keepalive) when the exam page is hidden or closed. Does not resume or grade."""
+    a=db.get_or_404(Attempt,id)
+    if a.guest_hash!=g.guest_hash:abort(404)
+    if pause_attempt(a):db.session.commit()
+    return ('',204)
 
 @exams.post('/attempts/<int:id>/submit')
 @require_visitor

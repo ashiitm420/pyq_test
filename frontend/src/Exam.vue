@@ -64,7 +64,15 @@ let insights=null;const unsureQuestions=ref([]),insightsWarning=ref('');
 function trackPaper(){insights?.active(current.value?.paper_id,document.visibilityState!=='hidden'&&!confirm.value&&!submitting.value)}
 function toggleUnsure(){if(!insights)return;insights.toggle(current.value.question_id);unsureQuestions.value=insights.unsure()}
 watch(confirm,trackPaper);
-function pageHidden(){insights?.active(null,false)}
+function pageHidden(){insights?.active(null,false);pauseTimer()}
+// Timed tests pause when the page is hidden or closed: one keepalive request, no polling.
+// Back within 10 minutes the clock keeps counting; after longer, the time away is given back.
+let pauseSent=false,pauseTimerId=0;
+function pauseTimer(){
+ if(pauseSent||stopped||attempt.value?.status!=='ACTIVE'||!attempt.value?.deadline)return;
+ pauseSent=true;
+ try{fetch('/api/attempts/'+props.id+'/pause',{method:'POST',keepalive:true,credentials:'same-origin',headers:{'X-CSRF-Token':session.csrf}}).catch(()=>{})}catch{}
+}
 const paperTabs=computed(()=>(attempt.value?.papers||[]).map(p=>{const entries=attempt.value.palette.map((q,n)=>({...q,n})).filter(q=>q.paper_id===p.source_paper_id);return {...p,entries,answered:entries.filter(q=>q.state.startsWith('ANSWERED')).length}}));
 const activePaper=computed(()=>paperTabs.value.find(p=>p.source_paper_id===current.value?.paper_id));
 const visiblePalette=computed(()=>activePaper.value?.entries||attempt.value?.palette.map((p,n)=>({...p,n}))||[]);
@@ -75,7 +83,9 @@ function journal(){if(stopped)return;const entries=[...inflightEntries(),...queu
 function saveVisited(){sessionStorage.setItem(visitedKey,JSON.stringify([...cache.values()].filter(d=>d.visited).map(d=>d.question.id)))}
 function markVisited(qid){const d=cache.get(qid);if(!d||d.visited)return;d.visited=true;localState(qid);saveVisited()}
 function localState(qid){const d=cache.get(qid),p=attempt.value?.palette.find(p=>p.question_id===qid);if(!p||!d)return;const answered=d.answer!==null&&d.answer!==''&&d.answer!==undefined&&(!Array.isArray(d.answer)||d.answer.length>0);p.state=d.marked?(answered?'ANSWERED_AND_MARKED_FOR_REVIEW':'MARKED_FOR_REVIEW'):answered?'ANSWERED':d.touched?'NOT_ANSWERED':d.visited?'VISITED':p.state}
-async function sync(initial=false){try{const a=await api('/attempts/'+props.id+(initial?'?bootstrap=1':'/status'));if(stopped)return;if(initial)attempt.value=a;else if(attempt.value){attempt.value.status=a.status;attempt.value.deadline=a.deadline;attempt.value.submitted_at=a.submitted_at;attempt.value.expires_at=a.expires_at}serverNow=a.server_time;received=performance.now();insights?.deadline(a.deadline?Math.max(0,a.deadline-a.server_time):null);if(initial)for(const qid of cache.keys())localState(qid);if(a.status!=='ACTIVE'){sessionStorage.removeItem(key);sessionStorage.removeItem(draftKey);sessionStorage.removeItem(visitedKey);insights?.finish();go('/result/'+a.id)}return a}catch(e){error.value=e.message}}
+async function sync(initial=false){try{const a=await api('/attempts/'+props.id+(initial?'?bootstrap=1':'/status'));if(stopped)return;if(initial)attempt.value=a;else if(attempt.value){attempt.value.status=a.status;attempt.value.deadline=a.deadline;attempt.value.submitted_at=a.submitted_at;attempt.value.expires_at=a.expires_at}serverNow=a.server_time;received=performance.now();insights?.deadline(a.deadline?Math.max(0,a.deadline-a.server_time):null);if(initial)for(const qid of cache.keys())localState(qid);if(a.status!=='ACTIVE'){sessionStorage.removeItem(key);sessionStorage.removeItem(draftKey);sessionStorage.removeItem(visitedKey);insights?.finish();go('/result/'+a.id)}return a}catch(e){if(initial&&e.status===404&&await openLinkedPaper())return;error.value=e.message}}
+// A shared or expired session link opens the same paper instead of an error.
+async function openLinkedPaper(){try{const r=await api('/attempts/'+props.id+'/paper');if(stopped)return true;session.notice='That session link has expired or belongs to someone else, so the paper opened instead. Start your own attempt below.';go('/paper/'+r.paper_id);return true}catch{return false}}
 function scheduleHeartbeat(){clearTimeout(poller);if(stopped||!attempt.value?.deadline)return;const delay=600000+Math.floor(Math.random()*300000);poller=setTimeout(async()=>{await sync();scheduleHeartbeat()},delay)}
 function show(n){index.value=n;trackPaper();item.value=cache.get(current.value.question_id);value.value=item.value.answer;feedback.value=checked.has(current.value.question_id)?item.value.feedback||null:null;sessionStorage.setItem('pyq-position-'+props.id,String(n));if(item.value?.question.kind==='NAT')nextTick(()=>natInput.value?.focus({preventScroll:true}))}
 function prefetchImages(qid){
@@ -246,7 +256,7 @@ async function switchMode(){
 }
 
 async function online(){retry();await sync();scheduleHeartbeat()}
-async function visible(){trackPaper();if(document.visibilityState==='visible'&&performance.now()-received>120000){await sync();scheduleHeartbeat()}}
+async function visible(){trackPaper();if(document.visibilityState==='hidden'){clearTimeout(pauseTimerId);pauseTimerId=setTimeout(pauseTimer,60000);return}clearTimeout(pauseTimerId);if(document.visibilityState==='visible'&&(pauseSent||performance.now()-received>120000)){const was=pauseSent;await sync();if(was)pauseSent=false;scheduleHeartbeat()}}
 function leaving(e){insights?.checkpoint();if(queued.size||inflight){journal();e.preventDefault();e.returnValue=''}}
 onMounted(async()=>{mobileMedia?.addEventListener?.('change',mobileBreakpoint);document.addEventListener('fullscreenchange',fullscreenChanged);try{
  const bundle=await sync(true);if(stopped||!attempt.value||attempt.value.status!=='ACTIVE')return;
@@ -261,10 +271,10 @@ onMounted(async()=>{mobileMedia?.addEventListener?.('change',mobileBreakpoint);d
  if(queued.size){const latest=[...queued.values()].at(-1);pending.value=latest;saved.value='Responses pending — retry to save';error.value='Response pending — retry to save';}
  sessionStorage.removeItem(draftKey);
  open(Math.max(0,Math.min(Number(sessionStorage.getItem('pyq-position-'+props.id))||0,attempt.value.palette.length-1)));
- const tick=()=>{insights?.pulse();seconds.value=attempt.value?.deadline?Math.max(0,Math.ceil(attempt.value.deadline-serverNow-(performance.now()-received)/1000)):null;if(seconds.value===0&&!timeoutRequested){timeoutRequested=true;submit()}};tick();ticker=setInterval(tick,1000);scheduleHeartbeat();
+ const tick=()=>{insights?.pulse();seconds.value=attempt.value?.deadline?Math.max(0,Math.ceil(attempt.value.deadline-serverNow-(performance.now()-received)/1000)):null;if(seconds.value===0&&!timeoutRequested&&!(pauseSent&&document.visibilityState==='hidden')){timeoutRequested=true;submit()}};tick();ticker=setInterval(tick,1000);scheduleHeartbeat();
  window.addEventListener('keydown',keyboard);window.addEventListener('online',online);window.addEventListener('beforeunload',leaving);window.addEventListener('pagehide',pageHidden);window.addEventListener('pageshow',trackPaper);document.addEventListener('visibilitychange',visible);
 }catch(e){error.value=e.message}});
-onUnmounted(()=>{mobileMedia?.removeEventListener?.('change',mobileBreakpoint);document.removeEventListener('fullscreenchange',fullscreenChanged);insights?.active(null,false);if(attempt.value?.status==='ACTIVE')journal();stopped=true;practiceGeneration++;practiceCache.clear();practicePending.clear();clearInterval(ticker);clearTimeout(poller);clearTimeout(draftTimer);clearTimeout(validationTimer);for(const id of prefetchTimers)clearTimeout(id);prefetchTimers.clear();prefetchAssets.clear();window.removeEventListener('online',online);window.removeEventListener('keydown',keyboard);window.removeEventListener('beforeunload',leaving);window.removeEventListener('pagehide',pageHidden);window.removeEventListener('pageshow',trackPaper);document.removeEventListener('visibilitychange',visible)});
+onUnmounted(()=>{clearTimeout(pauseTimerId);mobileMedia?.removeEventListener?.('change',mobileBreakpoint);document.removeEventListener('fullscreenchange',fullscreenChanged);insights?.active(null,false);if(attempt.value?.status==='ACTIVE')journal();stopped=true;practiceGeneration++;practiceCache.clear();practicePending.clear();clearInterval(ticker);clearTimeout(poller);clearTimeout(draftTimer);clearTimeout(validationTimer);for(const id of prefetchTimers)clearTimeout(id);prefetchTimers.clear();prefetchAssets.clear();window.removeEventListener('online',online);window.removeEventListener('keydown',keyboard);window.removeEventListener('beforeunload',leaving);window.removeEventListener('pagehide',pageHidden);window.removeEventListener('pageshow',trackPaper);document.removeEventListener('visibilitychange',visible)});
 </script>
 <template><template v-if="attempt"><div ref="mobileSession" class="exam-session">
 <header v-if="isMobile" class="mobile-exam-header"><a href="/progress" class="mobile-exam-brand"><BookOpen :size="21"/><span>Maurya<span>Hub</span></span></a><div class="mobile-mode-switch" aria-label="Attempt mode"><button v-for="m in ['practice','exam']" :key="m" type="button" :aria-pressed="attempt.mode===m" :disabled="submitting" @click="attempt.mode!==m&&switchMode()">{{m==='practice'?'Practice':'Exam'}}</button></div><button class="mobile-fullscreen mobile-icon" type="button" :aria-label="fullscreen?'Exit fullscreen':'Enter fullscreen'" :aria-pressed="fullscreen" @click="toggleFullscreen"><component :is="fullscreen?Minimize:Maximize" :size="19"/></button></header>

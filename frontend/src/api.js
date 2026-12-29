@@ -1,6 +1,6 @@
 import {reactive} from 'vue';
 import {paperProgress,progressRows,saveResult,bookmarkRows,isBookmarked,setBookmark,localPage} from './browserStore';
-export const session=reactive({user:null,csrf:'',storageWarning:'',customExamBeta:false});
+export const session=reactive({user:null,csrf:'',storageWarning:'',notice:'',customExamBeta:false});
 let catalogPromise;
 const bootstraps=new Map();
 const submittedResults=new Map();
@@ -63,7 +63,7 @@ async function requestApi(path,options={}){
  return browserData(data);
 }
 function browserData(data){
- if(data?.paper_id&&data.result){try{saveResult(data)}catch(e){session.storageWarning=e.message}}
+ if(data?.paper_id&&data.result){try{saveResult(data);session.storageWarning=''}catch(e){session.storageWarning=e.message}}
  const decorate=row=>{if(row?.course_id&&row?.id)row.progress=paperProgress(row.id);if(row?.question)row.bookmarked=isBookmarked(row.question.id)};
  decorate(data);if(Array.isArray(data?.items))for(const row of data.items)decorate(row);
  if(Array.isArray(data?.papers))for(const row of data.papers)decorate(row);

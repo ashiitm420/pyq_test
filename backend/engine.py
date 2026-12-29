@@ -167,11 +167,32 @@ def submit_attempt(a,now=None,record_progress=True):
     record(a,automatic=bool(a.deadline and now>=a.deadline),post_commit=True)
     return a
 
+# A timed attempt whose browser leaves is paused. Short breaks still use the
+# clock (exam-like); after a longer absence the time away is given back.
+PAUSE_GRACE_SECONDS = 600
+
+def pause_attempt(a,now=None):
+    now=time.time() if now is None else now
+    if a.status!='ACTIVE' or not a.deadline or a.paused_at is not None or now>=a.deadline:return False
+    a.paused_at=now;a.expires_at=max(a.expires_at,now+ACTIVE_TTL_SECONDS)
+    return True
+
+def resume_attempt(a,now=None):
+    if a.paused_at is None:return False
+    now=time.time() if now is None else now
+    away=max(0,now-a.paused_at)
+    if a.deadline and away>PAUSE_GRACE_SECONDS:a.deadline+=away
+    a.paused_at=None
+    if a.deadline:a.expires_at=a.deadline+RESULT_TTL_SECONDS
+    return True
+
 def expire_attempt(a):
-    if a.status=='ACTIVE' and a.deadline and time.time()>=a.deadline:submit_attempt(a)
+    # Called only on the owner's own requests: being here means they are back.
+    if a.status=='ACTIVE' and resume_attempt(a):db.session.commit()
+    if a.status=='ACTIVE' and a.deadline and a.paused_at is None and time.time()>=a.deadline:submit_attempt(a)
 
 def expire_all(user_id=None,guest_hash=None):
-    query=Attempt.query.filter(Attempt.status=='ACTIVE',Attempt.deadline<=time.time())
+    query=Attempt.query.filter(Attempt.status=='ACTIVE',Attempt.deadline<=time.time(),Attempt.paused_at.is_(None))
     if user_id is not None:query=query.filter(Attempt.user_id==user_id)
     if guest_hash is not None:query=query.filter(Attempt.guest_hash==guest_hash)
     for a in query.all():submit_attempt(a)

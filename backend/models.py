@@ -142,6 +142,7 @@ class Attempt(db.Model):
     title = db.Column(db.String(300), nullable=False)
     started_at = db.Column(db.Float, default=time.time)
     deadline = db.Column(db.Float, index=True)
+    paused_at = db.Column(db.Float)  # Timed attempt left mid-way; the clock resumes on return.
     expires_at = db.Column(db.Float, nullable=False, index=True, default=lambda: time.time()+7*86400)
     records_progress = db.Column(db.Boolean, nullable=False, default=True)
     submitted_at = db.Column(db.Float)

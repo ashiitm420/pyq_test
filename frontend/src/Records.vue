@@ -134,7 +134,7 @@ async function load(){try{
  }
  else if(collection){/* BookmarksPage reads browser storage directly. */}
  else{const d=await api('/progress?page='+page.value);items.value=d.items;total.value=d.total}
-}catch(e){error.value=e.message}}
+}catch(e){if(result&&e.status===404){try{const r=await api('/attempts/'+props.route.split('/')[2]+'/paper');session.notice='That result link has expired (full results stay for 1 hour; your latest score is kept) or belongs to someone else, so the paper opened instead.';go('/paper/'+r.paper_id);return}catch{}}error.value=e.message}}
 onMounted(load);
 // Notes drawn on questions during the attempt stay in this browser; offer them as a PDF.
 const noteCount=computed(()=>attempt.value?.id&&result?notedIds(loadInk(inkKey(attempt.value.id))).length:0);
